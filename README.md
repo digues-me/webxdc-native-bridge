@@ -7,22 +7,32 @@ one local daemon owns the account and card state  no AI provider keys, no framew
 ## architecture
 
 ```mermaid
+%%{init: {"flowchart": {"htmlLabels": false}}}%%
 flowchart TD
   mcp["🔌 MCP\nstdio"]
   cli["⌨️ CLI\n+ SKILL.md"]
   hook["🛡️ hooks\napprovals"]
   sock(["🔒 Unix socket"])
-  daemon["⚙️ local daemon\nsqlite + deltachat"]
-  phone["📱 your phone\nDigues / Delta Chat"]
+  daemon["⚙️ local daemon\nsqlite + rpc"]
+  phone["📱 your phone\nDigues\nDelta Chat"]
 
   mcp & cli & hook --> sock
   sock --> daemon
   daemon <--> phone
 
-  classDef box fill:#8b949e1f,stroke:#8b949e,stroke-width:1px
-  classDef main fill:#388bfd26,stroke:#388bfd,stroke-width:1.5px
-  class mcp,cli,hook,sock box
-  class daemon,phone main
+  classDef violet fill:#8b5cf62e,stroke:#8b5cf6,stroke-width:1.5px
+  classDef green fill:#10b9812e,stroke:#10b981,stroke-width:1.5px
+  classDef amber fill:#f59e0b2e,stroke:#f59e0b,stroke-width:1.5px
+  classDef slate fill:#64748b2e,stroke:#94a3b8,stroke-width:1.2px
+  classDef blue fill:#3b82f633,stroke:#3b82f6,stroke-width:1.5px
+  classDef cyan fill:#06b6d433,stroke:#06b6d4,stroke-width:1.5px
+
+  class mcp violet
+  class cli green
+  class hook amber
+  class sock slate
+  class daemon blue
+  class phone cyan
 ```
 
 the daemon starts on demand over a private `0600` socket, so multiple agent sessions can share one account without lock collisions

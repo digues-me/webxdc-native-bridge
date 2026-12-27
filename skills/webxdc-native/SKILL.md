@@ -1,22 +1,22 @@
 ---
 name: webxdc-native
 description: >-
-  Talk to the paired human owner over encrypted 1:1 Delta Chat / Digues using
-  native interactive webxdc-native cards (starting with ask v1: single question,
-  2-4 question 1/N batches, and approvals) via the local webxdc-native CLI.
+  Talk to the paired human owner over encrypted 1:1 Delta Chat using
+  webxdc-native cards (single questions, 2-4 question batches, and approvals)
+  through the local webxdc-native CLI
 ---
 
 # webxdc-native
 
-use the local `webxdc-native` cli when you need a quick answer, a structured choice, or a short status update with the human owner on their phone
+use the local `webxdc-native` cli when you need a quick answer, a choice, or a short update with the owner on their phone
 
 ## rules
 
-- never put secrets, tokens, passwords, or private keys in messages or cards, since webxdc updates stay in the encrypted chat history
-- keep messages short and easy to read on a phone screen. use structured `ask` cards instead of long lists in plain text
-- always pass a unique `--key <idempotencyKey>` per distinct question or action so retries reuse the same card (reusing a key with different content fails with a conflict error)
+- never put secrets, tokens, passwords, or private keys in messages or cards, since webxdc updates stay in the chat history
+- keep messages short for a phone screen. use `ask` cards instead of long option lists in plain text
+- pass a unique `--key <idempotencyKey>` per question or action so retries reuse the same card (reusing a key with different content fails)
 - if your shell tool has a short timeout, pass `--wait 30` and resume with `webxdc-native wait --card <cardId> --wait 30` until `status` is no longer `pending`
-- calling `webxdc-native approve` directly is advisory; real tool blocking comes from `webxdc-native hook`
+- `webxdc-native approve` is advisory; real tool blocking comes from `webxdc-native hook`
 
 ## commands
 

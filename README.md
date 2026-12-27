@@ -14,7 +14,7 @@ flowchart TD
   hook["🛡️ hooks\napprovals"]
   sock(["🔒 Unix socket"])
   daemon["⚙️ local daemon\nsqlite + rpc"]
-  phone["📱 your phone\nDigues\nDelta Chat"]
+  phone["📱 your device\nDigues / Parla\nDelta Chat"]
 
   mcp & cli & hook --> sock
   sock --> daemon

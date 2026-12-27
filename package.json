@@ -2,7 +2,7 @@
   "name": "webxdc-native-bridge",
   "version": "0.1.0",
   "type": "module",
-  "description": "Local single-owner Delta Chat daemon, CLI, Skill, hook, and MCP server for webxdc-native ask v1",
+  "description": "Local single-owner Delta Chat daemon, CLI, Skill, approval hook, and MCP server for webxdc-native",
   "license": "MIT",
   "engines": {
     "node": ">=22.18.0"

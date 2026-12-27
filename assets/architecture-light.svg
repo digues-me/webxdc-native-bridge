@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 128" width="820" height="128" role="img" aria-label="Your agent talks to webxdc-native-bridge over a Unix socket; the bridge talks to your device over a 1:1 encrypted chat">
+<title>Your agent talks to webxdc-native-bridge over a Unix socket; the bridge talks to your device over a 1:1 encrypted chat</title>
+<style>
+text{font-family:-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, Helvetica, Arial, sans-serif}
+.t{font-size:15px;font-weight:600;text-anchor:middle}
+.s{font-size:12.5px;text-anchor:middle}
+.l{font-size:12px}
+</style>
+<rect x="16" y="32.0" width="196" height="64" rx="10" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
+<text x="114.0" y="60.0" class="t" fill="#1f2328">Your agent</text>
+<text x="114.0" y="79.0" class="s" fill="#656d76">CLI · MCP · hooks</text>
+<rect x="312.0" y="32.0" width="196" height="64" rx="10" fill="#f7f3ff" stroke="#8b5cf6" stroke-width="1.5"/>
+<text x="410.0" y="60.0" class="t" fill="#1f2328">webxdc-native-bridge</text>
+<text x="410.0" y="79.0" class="s" fill="#656d76">Local daemon</text>
+<rect x="608" y="32.0" width="196" height="64" rx="10" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
+<text x="706.0" y="60.0" class="t" fill="#1f2328">Your device</text>
+<text x="706.0" y="79.0" class="s" fill="#656d76">Digues · Parla · Delta Chat</text>
+<path d="M216 64.0 H302.0" fill="none" stroke="#8c959f" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="308,64 301,60 301,68" fill="#8c959f"/>
+<text x="262.0" y="55.0" class="l" fill="#656d76" text-anchor="middle">Unix socket</text>
+<path d="M518.0 64.0 H598" fill="none" stroke="#8c959f" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="604,64 597,60 597,68" fill="#8c959f"/>
+<polygon points="512,64 519,60 519,68" fill="#8c959f"/>
+<text x="558.0" y="55.0" class="l" fill="#656d76" text-anchor="middle">1:1 encrypted</text>
+</svg>

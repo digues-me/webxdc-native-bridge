@@ -142,11 +142,13 @@ After saving, open `/hooks` in Codex and mark the hook trusted (untrusted hooks 
 
 ## How it works
 
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false}}}%%
-flowchart LR
-  agent["Your agent\nCLI · MCP · hooks"] --> bridge["webxdc-native-bridge\nlocal daemon"] <-->|1:1 encrypted| device["Digues · Parla\nDelta Chat"]
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/architecture-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/architecture-light.svg">
+    <img src="assets/architecture-light.svg" width="820" alt="Your agent connects via Unix socket to webxdc-native-bridge local daemon, which talks 1:1 encrypted to Digues, Parla, or Delta Chat">
+  </picture>
+</p>
 
 The daemon starts on demand over a `0600` Unix socket, so multiple agent sessions share one Delta Chat account without SQLite or RPC lock collisions
 

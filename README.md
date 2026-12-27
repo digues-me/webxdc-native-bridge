@@ -1,75 +1,235 @@
 # webxdc-native-bridge
 
-local bridge between your ai agents and your phone over encrypted 1:1 Delta Chat, using [webxdc-native](https://github.com/digues-me/webxdc-native) cards (starting with `ask` v1, draft)
+**Your AI agent has a question. Answer it from your phone.**
 
-one local daemon owns the account and card state, with no AI provider keys and no framework lock-in
+Send updates, ask single or multi-step questions, and approve tool calls over encrypted 1:1 Delta Chat using [webxdc-native](https://github.com/digues-me/webxdc-native) cards (`ask` v1, draft). Works natively in **Digues** and falls back to an interactive WebXDC app in **Parla** and **Delta Chat**.
 
-## architecture
+No AI provider keys. No framework lock-in. One local daemon owns the account and card state over a private `0600` Unix socket.
 
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false}}}%%
-flowchart TD
-  mcp["🔌 MCP\nstdio"]
-  cli["⌨️ CLI\n+ SKILL.md"]
-  hook["🛡️ hooks\napprovals"]
-  sock(["🔒 Unix socket"])
-  daemon["⚙️ local daemon\nsqlite + rpc"]
-  phone["📱 your phone\nDigues\nDelta Chat"]
+[Paste to your agent](#paste-this-into-your-agent) · [Quick start](#quick-start) · [Skills](#cli--skill) · [MCP](#mcp-stdio) · [Approval hooks](#approval-hooks) · [Architecture](#architecture) · [MIT License](LICENSE)
 
-  mcp & cli & hook --> sock
-  sock --> daemon
-  daemon <--> phone
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/ask-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/ask-light.png">
+    <img alt="Native ask and approval cards in Digues" src="docs/ask-light.png" width="300">
+  </picture>
+</p>
 
-  classDef violet fill:#8b5cf62e,stroke:#8b5cf6,stroke-width:1.5px
-  classDef green fill:#10b9812e,stroke:#10b981,stroke-width:1.5px
-  classDef amber fill:#f59e0b2e,stroke:#f59e0b,stroke-width:1.5px
-  classDef slate fill:#64748b2e,stroke:#94a3b8,stroke-width:1.2px
-  classDef blue fill:#3b82f633,stroke:#3b82f6,stroke-width:1.5px
-  classDef cyan fill:#06b6d433,stroke:#06b6d4,stroke-width:1.5px
+## Paste this into your agent
 
-  class mcp violet
-  class cli green
-  class hook amber
-  class sock slate
-  class daemon blue
-  class phone cyan
+Copy this into **Claude Code**, **Codex**, **Hermes**, or **OpenClaw** to set everything up for you:
+
+```text
+Install https://github.com/digues-me/webxdc-native-bridge in ~/.local/share/webxdc-native-bridge (requires Node.js 22.18+ on macOS or Linux).
+Run `npm ci && npm run build && npm link` and verify `webxdc-native --help` is on PATH.
+Install `skills/webxdc-native` into your user skills folder without overwriting other skills.
+Run `webxdc-native setup`, show me the printed invite links so I can pair my phone, and once paired send one test question with a Yes button.
+Do not enable MCP or approval hooks unless I ask.
 ```
 
-the daemon starts on demand over a private `0600` socket, so several agent sessions can share one account without lock collisions
+## Quick start
 
-## quick start
-
-needs Node.js 22.18+
+Requires **Node.js 22.18+** on **macOS or Linux**, and **Digues**, **Parla**, or **Delta Chat** on your phone.
 
 ```bash
-npm install
-npm run build
+git clone https://github.com/digues-me/webxdc-native-bridge.git ~/.local/share/webxdc-native-bridge
+cd ~/.local/share/webxdc-native-bridge
+npm ci && npm run build && npm link
 
-# pair your phone as sole owner via SecureJoin QR
-npx webxdc-native setup
+# Pair your phone as the sole owner (prints Digues and Delta Chat invite links)
+webxdc-native setup
 
-# send a test card
-npx webxdc-native ask --json '{"title":"Ping","prompt":"Works on mobile?","options":[{"id":"yes","label":"Yes","style":"primary"}]}'
+# Send a test card and wait up to 60 s for the answer
+webxdc-native ask --wait 60 --json '{
+  "title": "Ping",
+  "prompt": "Works on mobile?",
+  "options": [{"id": "yes", "label": "Yes", "style": "primary"}]
+}'
 ```
 
-## ways to connect
+- `webxdc-native setup` creates a dedicated bot account on `nine.testrun.org` by default (override with `--account-uri` / `DC_ACCOUNT_URI`) and prints two invite links (one for Digues, one for Parla / Delta Chat). Open either link on your phone to complete SecureJoin pairing.
+- Always pass `--wait 60` (or shorter) from agent shell tools so they do not hit their command timeout; if the command returns `{"status":"pending","cardId":"..."}`, resume with `webxdc-native wait --card <cardId> --wait 60`.
 
-### cli + skill
+## Connect your agent
 
-copy `skills/webxdc-native/SKILL.md` into your agent's skills folder. best option if your agent has a shell
+### CLI + Skill
+
+Best option if your agent has a shell. Drop the bundled `skills/webxdc-native/SKILL.md` into your agent's skills folder:
+
+<details open>
+<summary><strong>Install skill (multi-agent / Claude Code / Codex / OpenClaw / Hermes)</strong></summary>
+
+```bash
+# Multi-agent skills installer
+npx skills add digues-me/webxdc-native-bridge
+```
+
+Or copy directly from your checkout:
+
+```bash
+# Claude Code
+mkdir -p ~/.claude/skills
+cp -R ~/.local/share/webxdc-native-bridge/skills/webxdc-native ~/.claude/skills/
+
+# Codex and OpenClaw
+mkdir -p ~/.agents/skills
+cp -R ~/.local/share/webxdc-native-bridge/skills/webxdc-native ~/.agents/skills/
+
+# Hermes
+mkdir -p "${HERMES_HOME:-$HOME/.hermes}/skills"
+cp -R ~/.local/share/webxdc-native-bridge/skills/webxdc-native "${HERMES_HOME:-$HOME/.hermes}/skills/"
+```
+
+</details>
 
 ### MCP stdio
 
-run `webxdc-native mcp` for MCP-only clients (`owner_send`, `owner_ask`, `owner_request_approval`, `owner_wait`, `owner_cancel`)
+Exposes `owner_send`, `owner_ask`, `owner_request_approval`, `owner_wait`, and `owner_cancel`. Calls default to a 50 s wait and return `{ "status": "pending", "cardId": "..." }` so the agent can continue with `owner_wait`.
 
-### approval hooks
+<details>
+<summary><strong>Claude Code / Codex / Cursor &amp; generic <code>mcpServers</code></strong></summary>
 
-these block the tool call unless you approve it on your phone. set `timeout: 1260` on all of them (and `onFailure: "block"` where supported)
+**Claude Code**
 
-- `webxdc-native hook --mode claude-permission` for Claude Code `PermissionRequest`
-- `webxdc-native hook --mode claude-pretool` for Claude Code `PreToolUse`
-- `webxdc-native hook --mode codex-pretool` for Codex `PreToolUse`
+```bash
+claude mcp add --scope user --transport stdio webxdc-native -- webxdc-native mcp
+```
 
-## security
+**Codex**
 
-calling `owner_request_approval` from MCP or CLI is advisory. real blocking comes from hooks or a harness gate, and an agent with shell as the same OS user can still edit hooks or stop the daemon
+```bash
+codex mcp add webxdc-native -- webxdc-native mcp
+```
+
+**Cursor or any `mcpServers` JSON config** (`.cursor/mcp.json`, etc.)
+
+```json
+{
+  "mcpServers": {
+    "webxdc-native": {
+      "command": "webxdc-native",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+If a GUI client does not inherit your shell `PATH`, pass the absolute path returned by `command -v webxdc-native`.
+
+</details>
+
+### Approval hooks
+
+Route shell or edit approvals to your phone as a native `ask` approval card. Use an absolute command path (from `command -v webxdc-native`) and set `timeout` above `--ttl` (default 1200 s → `timeout: 1260`) so the harness does not time out before the card expires.
+
+<details>
+<summary><strong>Claude Code (<code>~/.claude/settings.json</code>)</strong></summary>
+
+**Recommended (`PermissionRequest`)** — fires only when Claude Code would already prompt you:
+
+```json
+{
+  "hooks": {
+    "PermissionRequest": [
+      {
+        "matcher": "^Bash$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/ABS/PATH/TO/webxdc-native hook --mode claude-permission",
+            "timeout": 1260
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+**Strict (`PreToolUse`)** — intercepts every matching tool call (choose one or the other to avoid double prompts; add `"onFailure": "block"` on Claude Code v2.1.295+):
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^(Bash|Write|Edit)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/ABS/PATH/TO/webxdc-native hook --mode claude-pretool",
+            "timeout": 1260
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+</details>
+
+<details>
+<summary><strong>Codex (<code>~/.codex/hooks.json</code>)</strong></summary>
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^Bash$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/ABS/PATH/TO/webxdc-native hook --mode codex-pretool",
+            "timeout": 1260
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+After adding the hook, open `/hooks` in Codex and mark it trusted (untrusted hooks are skipped). Test denial on a harmless command before relying on it.
+
+</details>
+
+## Architecture
+
+```mermaid
+%%{init: {"flowchart": {"htmlLabels": false}}}%%
+flowchart LR
+  mcp["MCP stdio"]
+  cli["CLI + SKILL.md"]
+  hook["Approval hooks"]
+  sock(["Unix socket 0600"])
+  daemon["Local daemon\nSQLite + Delta Chat RPC"]
+  phone["Your phone\nDigues · Parla · Delta Chat"]
+
+  mcp & cli & hook --> sock
+  sock --> daemon
+  daemon <-->|Encrypted 1:1| phone
+```
+
+The daemon starts on demand over a `0600` Unix socket, so multiple agent sessions share one Delta Chat account without SQLite or RPC lock collisions.
+
+## Configuration
+
+| Setting | Default | Override |
+| --- | --- | --- |
+| Data directory (SQLite, account, socket) | `~/.webxdc-native` | `--data-dir` or `WEBXDC_NATIVE_DIR` |
+| Chatmail relay | `dcaccount:https://nine.testrun.org/new` | `--account-uri` or `DC_ACCOUNT_URI` |
+| Bot display name | `Agent Bridge` | `--bot-name` or `DC_BOT_NAME` |
+
+## Security
+
+- `webxdc-native approve` (CLI) and `owner_request_approval` (MCP) are **advisory**: real tool blocking comes from hooks or a harness gate.
+- The bridge itself fails closed (denies on timeout, cancel, or malformed input), but a harness can still fail open if the hook binary is missing from `PATH`, untrusted, or hits a harness timeout shorter than `--ttl`.
+- An agent running with shell access as the same OS user can edit hook configs or stop the daemon.
+- Never send secrets, tokens, or passwords through `ask` cards; tool arguments and working directories sent by hooks are stored in encrypted chat history.
+
+## License
+
+[MIT](LICENSE) © 2026 Digues

@@ -2,33 +2,32 @@
 name: webxdc-native
 description: >-
   Talk to the paired human owner over encrypted 1:1 Delta Chat / Digues using
-  native interactive `webxdc-native` cards (starting with `ask` v1: single
-  question, 2-4 question `1/N` batches, and approvals) via the local
-  `webxdc-native` CLI.
+  native interactive webxdc-native cards (starting with ask v1: single question,
+  2-4 question 1/N batches, and approvals) via the local webxdc-native CLI.
 ---
 
-# webxdc-native (Delta Chat / Digues owner bridge)
+# webxdc-native
 
-Use the local `webxdc-native` CLI whenever you need a decision, structured choice, or short status update with the human owner on their phone.
+use the local `webxdc-native` cli when you need a quick answer, a structured choice, or a short status update with the human owner on their phone
 
-## Rules
+## rules
 
-- **Never put secrets, tokens, passwords, or private keys** in messages or cards — WebXDC updates stay in the encrypted chat history.
-- Keep text concise and phone-friendly. Prefer structured `ask` cards over multi-paragraph prose.
-- Always pass `--key <idempotencyKey>` with a unique key per distinct question/action (reusing a key with different content fails with a conflict error).
-- For shell tools with short command timeouts, pass `--wait 30` and resume with `webxdc-native wait --card <cardId> --wait 30` until `status` is no longer `pending`.
-- Remember: `webxdc-native approve` called by an agent is **advisory**; real tool-level enforcement comes from configuring `webxdc-native hook` in Claude Code or Codex.
+- never put secrets, tokens, passwords, or private keys in messages or cards, since webxdc updates stay in the encrypted chat history
+- keep messages short and easy to read on a phone screen. use structured `ask` cards instead of long lists in plain text
+- always pass a unique `--key <idempotencyKey>` per distinct question or action so retries reuse the same card (reusing a key with different content fails with a conflict error)
+- if your shell tool has a short timeout, pass `--wait 30` and resume with `webxdc-native wait --card <cardId> --wait 30` until `status` is no longer `pending`
+- calling `webxdc-native approve` directly is advisory; real tool blocking comes from `webxdc-native hook`
 
-## Commands
+## commands
 
-Send a short plain-text update:
+send a short text update:
 ```bash
-webxdc-native send --text "Build passed. Ready to deploy."
+webxdc-native send --text "build passed, ready to deploy"
 ```
 
-Ask a single question and wait for the answer:
+ask one question and wait:
 ```bash
-webxdc-native ask --key deploy-env-1 --json '{
+webxdc-native ask --key deploy-env-1 --wait 60 --json '{
   "title": "Deploy",
   "prompt": "Which environment should I deploy to?",
   "options": [
@@ -38,9 +37,9 @@ webxdc-native ask --key deploy-env-1 --json '{
 }'
 ```
 
-Ask a 2-4 question `1/N` batch card (atomic submit):
+ask 2 to 4 questions in a single `1/N` card (submitted together):
 ```bash
-webxdc-native ask --key setup-batch-1 --json '{
+webxdc-native ask --key setup-batch-1 --wait 60 --json '{
   "title": "Project setup",
   "questions": [
     {
@@ -59,12 +58,12 @@ webxdc-native ask --key setup-batch-1 --json '{
 }'
 ```
 
-Resume waiting on a pending card handle:
+keep waiting on a pending card:
 ```bash
-webxdc-native wait --card c_7f34... --wait 300
+webxdc-native wait --card c_7f34... --wait 60
 ```
 
-Cancel an open card:
+cancel an open card:
 ```bash
 webxdc-native cancel --card c_7f34...
 ```

@@ -21,20 +21,20 @@ function readStdinText(): string {
 }
 
 function printHelp(): void {
-  console.log(`webxdc-native: local bridge between your ai agents and your phone over delta chat
+  console.log(`webxdc-native-bridge: local bridge between your AI agents and Delta Chat
 
 Usage:
-  webxdc-native setup [--account-uri <dcaccount:...>] [--bot-name <name>] [--data-dir <dir>]
-  webxdc-native serve [--data-dir <dir>]
-  webxdc-native stop [--data-dir <dir>]
-  webxdc-native status [--data-dir <dir>]
-  webxdc-native send --text <msg> [--data-dir <dir>]
-  webxdc-native ask --json <json> [--wait <seconds>] [--ttl <seconds>] [--key <idempotencyKey>] [--data-dir <dir>]
-  webxdc-native approve --title <t> --prompt <p> --details <d> [--wait <seconds>] [--ttl <seconds>] [--key <idempotencyKey>] [--data-dir <dir>]
-  webxdc-native wait --card <cardId> [--wait <seconds>] [--data-dir <dir>]
-  webxdc-native cancel --card <cardId> [--data-dir <dir>]
-  webxdc-native hook --mode <claude-permission|claude-pretool|codex-pretool> [--ttl <seconds>] [--data-dir <dir>]
-  webxdc-native mcp [--data-dir <dir>]`);
+  webxdc-native-bridge setup [--account-uri <dcaccount:...>] [--bot-name <name>] [--data-dir <dir>]
+  webxdc-native-bridge serve [--data-dir <dir>]
+  webxdc-native-bridge stop [--data-dir <dir>]
+  webxdc-native-bridge status [--data-dir <dir>]
+  webxdc-native-bridge send --text <msg> [--data-dir <dir>]
+  webxdc-native-bridge ask --json <json> [--wait <seconds>] [--ttl <seconds>] [--key <idempotencyKey>] [--origin <name>] [--no-wait] [--data-dir <dir>]
+  webxdc-native-bridge approve --title <t> --prompt <p> [--details <d>] [--wait <seconds>] [--ttl <seconds>] [--key <idempotencyKey>] [--origin <name>] [--no-wait] [--data-dir <dir>]
+  webxdc-native-bridge wait --card <cardId> [--wait <seconds>] [--data-dir <dir>]
+  webxdc-native-bridge cancel --card <cardId> [--data-dir <dir>]
+  webxdc-native-bridge hook --mode <claude-permission|claude-pretool|codex-pretool> [--ttl <seconds>] [--data-dir <dir>]
+  webxdc-native-bridge mcp [--data-dir <dir>]`);
 }
 
 async function main(): Promise<void> {
@@ -81,7 +81,7 @@ async function main(): Promise<void> {
     const owner = store.getOwner();
     if (!owner) {
       store.close();
-      throw new Error("No owner paired yet. Run `webxdc-native setup` first.");
+      throw new Error("No owner paired yet. Run `webxdc-native-bridge setup` first.");
     }
     const transport = await DeltaChatBridge.openExisting(
       paths.accountsDir,

@@ -2,13 +2,13 @@
   "name": "webxdc-native-bridge",
   "version": "0.1.0",
   "type": "module",
-  "description": "local bridge between your ai agents and your phone over encrypted delta chat",
+  "description": "Connect existing AI agents to Delta Chat for questions, updates, and tool approvals",
   "license": "MIT",
   "engines": {
     "node": ">=22.18.0"
   },
   "bin": {
-    "webxdc-native": "./bin/webxdc-native.mjs"
+    "webxdc-native-bridge": "./bin/webxdc-native-bridge.mjs"
   },
   "files": [
     "bin/",

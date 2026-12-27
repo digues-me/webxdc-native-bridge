@@ -1,4 +1,4 @@
-// Reference reducer for webxdc-native profile "ask" v1 (MIT License).
+// Reference reducer for webxdc-native type "ask" v1 (MIT License).
 // Zero-dependency ES module shared between the HTML fallback and conformance tests.
 
 const ID_RE = /^[A-Za-z0-9_-]{1,32}$/;

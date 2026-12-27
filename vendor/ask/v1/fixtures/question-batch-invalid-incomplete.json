@@ -1,0 +1,54 @@
+{
+  "name": "incomplete batch answers action is ignored",
+  "updates": [
+    {
+      "serial": 1,
+      "payload": {
+        "v": 1,
+        "seq": 1,
+        "state": "open",
+        "kind": "question",
+        "questions": [
+          { "id": "q1", "prompt": "First?", "options": [{ "id": "a", "label": "A" }] },
+          { "id": "q2", "prompt": "Second?", "options": [{ "id": "b", "label": "B" }] }
+        ]
+      }
+    },
+    {
+      "serial": 2,
+      "payload": {
+        "v": 1,
+        "seq": 1,
+        "action": "answer",
+        "answers": [
+          { "id": "q1", "options": ["a"] }
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "snapshot": {
+      "v": 1,
+      "seq": 1,
+      "state": "open",
+      "kind": "question",
+      "questions": [
+        {
+          "id": "q1",
+          "prompt": "First?",
+          "selection": "single",
+          "options": [{ "id": "a", "label": "A", "style": "default" }],
+          "allowFreeText": false
+        },
+        {
+          "id": "q2",
+          "prompt": "Second?",
+          "selection": "single",
+          "options": [{ "id": "b", "label": "B", "style": "default" }],
+          "allowFreeText": false
+        }
+      ]
+    },
+    "pendingAction": null
+  }
+}

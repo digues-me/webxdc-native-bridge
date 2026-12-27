@@ -1,0 +1,49 @@
+{
+  "name": "batch snapshot mixing root prompt/options or approval kind is dropped",
+  "updates": [
+    {
+      "serial": 1,
+      "payload": {
+        "v": 1,
+        "seq": 1,
+        "state": "open",
+        "kind": "question",
+        "prompt": "Root prompt not allowed with questions",
+        "options": [{ "id": "a", "label": "A" }],
+        "questions": [
+          { "id": "q1", "prompt": "Q1", "options": [{ "id": "a", "label": "A" }] },
+          { "id": "q2", "prompt": "Q2", "options": [{ "id": "b", "label": "B" }] }
+        ]
+      }
+    },
+    {
+      "serial": 2,
+      "payload": {
+        "v": 1,
+        "seq": 2,
+        "state": "open",
+        "kind": "approval",
+        "questions": [
+          { "id": "q1", "prompt": "Q1", "options": [{ "id": "a", "label": "A" }] },
+          { "id": "q2", "prompt": "Q2", "options": [{ "id": "b", "label": "B" }] }
+        ]
+      }
+    },
+    {
+      "serial": 3,
+      "payload": {
+        "v": 1,
+        "seq": 3,
+        "state": "open",
+        "kind": "question",
+        "questions": [
+          { "id": "only_one", "prompt": "Too few", "options": [{ "id": "a", "label": "A" }] }
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "snapshot": null,
+    "pendingAction": null
+  }
+}

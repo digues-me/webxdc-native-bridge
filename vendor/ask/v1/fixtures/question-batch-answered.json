@@ -1,0 +1,101 @@
+{
+  "name": "batch question echoed as terminal answered",
+  "updates": [
+    {
+      "serial": 1,
+      "payload": {
+        "v": 1,
+        "seq": 1,
+        "state": "open",
+        "kind": "question",
+        "title": "Deploy check",
+        "questions": [
+          {
+            "id": "branch",
+            "prompt": "Which branch?",
+            "options": [
+              { "id": "main", "label": "main" },
+              { "id": "next", "label": "next" }
+            ]
+          },
+          {
+            "id": "notify",
+            "prompt": "Notify channel?",
+            "options": [
+              { "id": "yes", "label": "Yes" },
+              { "id": "no", "label": "No" }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "serial": 2,
+      "payload": {
+        "v": 1,
+        "seq": 2,
+        "state": "answered",
+        "kind": "question",
+        "title": "Deploy check",
+        "questions": [
+          {
+            "id": "branch",
+            "prompt": "Which branch?",
+            "options": [
+              { "id": "main", "label": "main" },
+              { "id": "next", "label": "next" }
+            ]
+          },
+          {
+            "id": "notify",
+            "prompt": "Notify channel?",
+            "options": [
+              { "id": "yes", "label": "Yes" },
+              { "id": "no", "label": "No" }
+            ]
+          }
+        ],
+        "answers": [
+          { "id": "branch", "options": ["main"] },
+          { "id": "notify", "options": ["no"] }
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "snapshot": {
+      "v": 1,
+      "seq": 2,
+      "state": "answered",
+      "kind": "question",
+      "title": "Deploy check",
+      "questions": [
+        {
+          "id": "branch",
+          "prompt": "Which branch?",
+          "selection": "single",
+          "options": [
+            { "id": "main", "label": "main", "style": "default" },
+            { "id": "next", "label": "next", "style": "default" }
+          ],
+          "allowFreeText": false
+        },
+        {
+          "id": "notify",
+          "prompt": "Notify channel?",
+          "selection": "single",
+          "options": [
+            { "id": "yes", "label": "Yes", "style": "default" },
+            { "id": "no", "label": "No", "style": "default" }
+          ],
+          "allowFreeText": false
+        }
+      ],
+      "answers": [
+        { "id": "branch", "options": ["main"] },
+        { "id": "notify", "options": ["no"] }
+      ]
+    },
+    "pendingAction": null
+  }
+}

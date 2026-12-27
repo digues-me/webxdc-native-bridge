@@ -1,0 +1,230 @@
+import { readFileSync } from "node:fs";
+import { WebxdcNativeDaemon } from "./daemon.ts";
+import { DeltaChatBridge } from "./deltachat.ts";
+import { evaluateApprovalHook, VALID_HOOK_MODES, type HookMode } from "./hook.ts";
+import { startMcpStdioServer } from "./mcp.ts";
+import { DaemonClient, resolveDaemonPaths, type CardResult, type StatusResult } from "./protocol.ts";
+import { CardStore } from "./store.ts";
+
+function parseFlag(args: string[], flag: string): string | undefined {
+  const idx = args.indexOf(flag);
+  if (idx === -1) return undefined;
+  return args[idx + 1];
+}
+
+function hasFlag(args: string[], flag: string): boolean {
+  return args.includes(flag);
+}
+
+function readStdinText(): string {
+  return readFileSync(0, "utf8");
+}
+
+function printHelp(): void {
+  console.log(`webxdc-native — Single-owner Delta Chat daemon, CLI, hook & MCP server for webxdc-native ask v1
+
+Usage:
+  webxdc-native setup [--account-uri <dcaccount:...>] [--bot-name <name>] [--data-dir <dir>]
+  webxdc-native serve [--data-dir <dir>]
+  webxdc-native stop [--data-dir <dir>]
+  webxdc-native status [--data-dir <dir>]
+  webxdc-native send --text <msg> [--data-dir <dir>]
+  webxdc-native ask --json <json> [--wait <seconds>] [--ttl <seconds>] [--key <idempotencyKey>] [--data-dir <dir>]
+  webxdc-native approve --title <t> --prompt <p> --details <d> [--wait <seconds>] [--ttl <seconds>] [--key <idempotencyKey>] [--data-dir <dir>]
+  webxdc-native wait --card <cardId> [--wait <seconds>] [--data-dir <dir>]
+  webxdc-native cancel --card <cardId> [--data-dir <dir>]
+  webxdc-native hook --mode <claude-permission|claude-pretool|codex-pretool> [--ttl <seconds>] [--data-dir <dir>]
+  webxdc-native mcp [--data-dir <dir>]`);
+}
+
+async function main(): Promise<void> {
+  const args = process.argv.slice(2);
+  const cmd = args[0];
+  if (!cmd || cmd === "-h" || cmd === "--help") {
+    printHelp();
+    return;
+  }
+
+  const dataDir = parseFlag(args, "--data-dir");
+  const paths = resolveDaemonPaths(dataDir);
+
+  if (cmd === "setup") {
+    const accountUri =
+      parseFlag(args, "--account-uri") ??
+      process.env.DC_ACCOUNT_URI ??
+      "dcaccount:https://nine.testrun.org/new";
+    const botName = parseFlag(args, "--bot-name") ?? process.env.DC_BOT_NAME ?? "Agent Bridge";
+    const store = new CardStore(paths.sqlitePath);
+    try {
+      const owner = await DeltaChatBridge.pairOwner({
+        accountsDir: paths.accountsDir,
+        tempDir: paths.tempDir,
+        accountUri,
+        botName,
+        onInvite: (diguesUrl, deltaChatUrl) => {
+          console.log("Scan or open this invite link in Digues / Delta Chat to pair as the sole owner:");
+          console.log(`  Digues:     ${diguesUrl}`);
+          console.log(`  Delta Chat: ${deltaChatUrl}`);
+          console.log("Waiting for SecureJoin handshake...");
+        },
+      });
+      store.setOwner(owner);
+      console.log(`Paired owner: ${owner.displayName} (contactId=${owner.contactId}, chatId=${owner.chatId})`);
+    } finally {
+      store.close();
+    }
+    return;
+  }
+
+  if (cmd === "serve") {
+    const store = new CardStore(paths.sqlitePath);
+    const owner = store.getOwner();
+    if (!owner) {
+      store.close();
+      throw new Error("No owner paired yet. Run `webxdc-native setup` first.");
+    }
+    const transport = await DeltaChatBridge.openExisting(
+      paths.accountsDir,
+      paths.tempDir,
+      owner.accountId,
+    );
+    const daemon = new WebxdcNativeDaemon({ paths, store, transport });
+    await daemon.start();
+
+    const shutdown = async () => {
+      await daemon.close();
+      process.exit(0);
+    };
+    process.once("SIGINT", () => void shutdown());
+    process.once("SIGTERM", () => void shutdown());
+    return;
+  }
+
+  if (cmd === "mcp") {
+    const client = new DaemonClient(paths, { autoStart: true });
+    await startMcpStdioServer(client);
+    return;
+  }
+
+  if (cmd === "hook") {
+    const rawMode = parseFlag(args, "--mode");
+    if (!rawMode || !VALID_HOOK_MODES.has(rawMode as HookMode)) {
+      process.stderr.write(
+        `Missing or invalid --mode (expected: claude-permission | claude-pretool | codex-pretool)\n`,
+      );
+      process.exit(2);
+    }
+    const mode = rawMode as HookMode;
+    const ttlSeconds = Number(parseFlag(args, "--ttl") ?? "1200");
+    let parsed: unknown = null;
+    try {
+      const raw = readStdinText().trim();
+      parsed = raw ? JSON.parse(raw) : null;
+    } catch {
+      parsed = null;
+    }
+    const client = new DaemonClient(paths, { autoStart: true });
+    const outcome = await evaluateApprovalHook(mode, parsed, client, { ttlSeconds });
+    if (outcome.stdout) process.stdout.write(outcome.stdout);
+    if (outcome.stderr) process.stderr.write(outcome.stderr);
+    process.exit(outcome.exitCode);
+  }
+
+  const client = new DaemonClient(paths, { autoStart: cmd !== "status" && cmd !== "stop" });
+
+  if (cmd === "stop") {
+    try {
+      await client.call("shutdown", {}, { timeoutMs: 3_000 });
+      console.log(JSON.stringify({ stopped: true }));
+    } catch {
+      console.log(JSON.stringify({ stopped: false, reason: "not running" }));
+    }
+    return;
+  }
+
+  if (cmd === "status") {
+    try {
+      const res = await client.call<StatusResult>("status", {}, { timeoutMs: 2_000 });
+      console.log(JSON.stringify(res, null, 2));
+    } catch {
+      console.log(JSON.stringify({ running: false, socketPath: paths.socketPath }, null, 2));
+      process.exitCode = 1;
+    }
+    return;
+  }
+
+  if (cmd === "send") {
+    const text = parseFlag(args, "--text") ?? readStdinText().trim();
+    const res = await client.call("send", { text }, { timeoutMs: 15_000 });
+    console.log(JSON.stringify(res));
+    return;
+  }
+
+  if (cmd === "ask") {
+    const rawJson = parseFlag(args, "--json") ?? readStdinText().trim();
+    const payload = JSON.parse(rawJson) as Record<string, unknown>;
+    const waitFlag = parseFlag(args, "--wait");
+    const waitSeconds = hasFlag(args, "--no-wait")
+      ? 0
+      : waitFlag !== undefined
+        ? Number(waitFlag)
+        : Number(payload.waitSeconds ?? 1_200);
+    const ttlSeconds = Number(parseFlag(args, "--ttl") ?? payload.ttlSeconds ?? 1_200);
+    const idempotencyKey = parseFlag(args, "--key") ?? (payload.idempotencyKey as string | undefined);
+
+    const res = await client.call<CardResult>(
+      "ask",
+      { ...payload, waitSeconds, ttlSeconds, idempotencyKey },
+      { timeoutMs: Math.max(15_000, (waitSeconds + 15) * 1000) },
+    );
+    console.log(JSON.stringify(res));
+    return;
+  }
+
+  if (cmd === "approve") {
+    const title = parseFlag(args, "--title") ?? "Approval";
+    const prompt = parseFlag(args, "--prompt") ?? "";
+    const details = parseFlag(args, "--details") ?? "";
+    const origin = parseFlag(args, "--origin");
+    const waitFlag = parseFlag(args, "--wait");
+    const waitSeconds = hasFlag(args, "--no-wait") ? 0 : Number(waitFlag ?? "1200");
+    const ttlSeconds = Number(parseFlag(args, "--ttl") ?? "1200");
+    const idempotencyKey = parseFlag(args, "--key");
+
+    const res = await client.call<CardResult>(
+      "approve",
+      { title, origin, prompt, details, waitSeconds, ttlSeconds, idempotencyKey },
+      { timeoutMs: Math.max(15_000, (waitSeconds + 15) * 1000) },
+    );
+    console.log(JSON.stringify(res));
+    return;
+  }
+
+  if (cmd === "wait") {
+    const cardId = parseFlag(args, "--card");
+    if (!cardId) throw new Error("--card <cardId> is required");
+    const waitSeconds = Number(parseFlag(args, "--wait") ?? "1200");
+    const res = await client.call<CardResult>(
+      "wait",
+      { cardId, waitSeconds },
+      { timeoutMs: Math.max(15_000, (waitSeconds + 15) * 1000) },
+    );
+    console.log(JSON.stringify(res));
+    return;
+  }
+
+  if (cmd === "cancel") {
+    const cardId = parseFlag(args, "--card");
+    if (!cardId) throw new Error("--card <cardId> is required");
+    const res = await client.call<CardResult>("cancel", { cardId }, { timeoutMs: 15_000 });
+    console.log(JSON.stringify(res));
+    return;
+  }
+
+  throw new Error(`Unknown command: ${cmd}`);
+}
+
+main().catch((err) => {
+  console.error(err instanceof Error ? err.message : String(err));
+  process.exit(1);
+});

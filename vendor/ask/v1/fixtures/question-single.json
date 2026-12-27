@@ -1,0 +1,66 @@
+{
+  "name": "single-select question answered and echoed",
+  "updates": [
+    {
+      "payload": {
+        "v": 1,
+        "seq": 1,
+        "state": "open",
+        "kind": "question",
+        "title": "Timezone test failure",
+        "prompt": "2 tests fail under UTC+1. How should I proceed?",
+        "selection": "single",
+        "options": [
+          { "id": "fix", "label": "Fix the tests", "style": "primary" },
+          { "id": "skip", "label": "Skip for now" }
+        ],
+        "allowFreeText": true
+      },
+      "summary": "2 tests fail under UTC+1. How should I proceed?"
+    },
+    {
+      "payload": {
+        "v": 1,
+        "action": "answer",
+        "options": ["fix"]
+      },
+      "summary": "Answered"
+    },
+    {
+      "payload": {
+        "v": 1,
+        "seq": 2,
+        "state": "answered",
+        "kind": "question",
+        "title": "Timezone test failure",
+        "prompt": "2 tests fail under UTC+1. How should I proceed?",
+        "selection": "single",
+        "options": [
+          { "id": "fix", "label": "Fix the tests", "style": "primary" },
+          { "id": "skip", "label": "Skip for now" }
+        ],
+        "allowFreeText": true,
+        "answer": { "options": ["fix"] }
+      },
+      "summary": "Answered: Fix the tests"
+    }
+  ],
+  "expected": {
+    "snapshot": {
+      "v": 1,
+      "seq": 2,
+      "state": "answered",
+      "kind": "question",
+      "title": "Timezone test failure",
+      "prompt": "2 tests fail under UTC+1. How should I proceed?",
+      "selection": "single",
+      "options": [
+        { "id": "fix", "label": "Fix the tests", "style": "primary" },
+        { "id": "skip", "label": "Skip for now", "style": "default" }
+      ],
+      "allowFreeText": true,
+      "answer": { "options": ["fix"] }
+    },
+    "pendingAction": null
+  }
+}

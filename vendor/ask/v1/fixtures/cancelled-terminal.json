@@ -1,0 +1,61 @@
+{
+  "name": "cancelled card ignores subsequent actions and snapshots",
+  "updates": [
+    {
+      "payload": {
+        "v": 1,
+        "seq": 1,
+        "state": "open",
+        "prompt": "Deploy to production?",
+        "options": [
+          { "id": "yes", "label": "Deploy" },
+          { "id": "no", "label": "Cancel" }
+        ]
+      }
+    },
+    {
+      "payload": {
+        "v": 1,
+        "seq": 2,
+        "state": "cancelled",
+        "prompt": "Deploy to production?",
+        "options": [
+          { "id": "yes", "label": "Deploy" },
+          { "id": "no", "label": "Cancel" }
+        ]
+      }
+    },
+    {
+      "payload": {
+        "v": 1,
+        "action": "answer",
+        "options": ["yes"]
+      }
+    },
+    {
+      "payload": {
+        "v": 1,
+        "seq": 3,
+        "state": "open",
+        "prompt": "Should be ignored after terminal",
+        "options": [{ "id": "yes", "label": "Deploy" }]
+      }
+    }
+  ],
+  "expected": {
+    "snapshot": {
+      "v": 1,
+      "seq": 2,
+      "state": "cancelled",
+      "kind": "question",
+      "prompt": "Deploy to production?",
+      "selection": "single",
+      "options": [
+        { "id": "yes", "label": "Deploy", "style": "default" },
+        { "id": "no", "label": "Cancel", "style": "default" }
+      ],
+      "allowFreeText": false
+    },
+    "pendingAction": null
+  }
+}

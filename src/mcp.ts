@@ -1,0 +1,176 @@
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import {
+  CallToolRequestSchema,
+  ListToolsRequestSchema,
+} from "@modelcontextprotocol/sdk/types.js";
+import type { CardResult, DaemonClient } from "./protocol.ts";
+
+const TOOLS = [
+  {
+    name: "owner_send",
+    description:
+      "Send a short plain-text update to the paired owner over encrypted 1:1 Delta Chat. Never send secrets or long traces.",
+    inputSchema: {
+      type: "object",
+      required: ["text"],
+      properties: {
+        text: { type: "string", description: "Concise plain-text message for a phone screen" },
+      },
+    },
+  },
+  {
+    name: "owner_ask",
+    description:
+      "Send a native interactive webxdc-native ask v1 question card (either 1 question with prompt+options, or a 2-4 question batch via questions[]) to the paired owner. Returns the answer or {status:'pending', cardId, expiresAt} if waitSeconds elapses first.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Short card title (1-80 chars)" },
+        origin: { type: "string", description: "Optional project/agent label shown in card title" },
+        prompt: { type: "string", description: "Single-question prompt (1-500 chars; omit when using questions[])" },
+        details: { type: "string", description: "Optional context for single-question card (1-500 chars)" },
+        selection: { type: "string", enum: ["single", "multiple"] },
+        options: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["id", "label"],
+            properties: {
+              id: { type: "string" },
+              label: { type: "string" },
+              description: { type: "string" },
+              style: { type: "string", enum: ["default", "primary", "destructive"] },
+            },
+          },
+        },
+        allowFreeText: { type: "boolean" },
+        questions: {
+          type: "array",
+          description: "2 to 4 related questions rendered as a 1/N card with atomic submit",
+          items: {
+            type: "object",
+            required: ["id", "prompt", "options"],
+            properties: {
+              id: { type: "string" },
+              title: { type: "string" },
+              prompt: { type: "string" },
+              details: { type: "string" },
+              selection: { type: "string", enum: ["single", "multiple"] },
+              allowFreeText: { type: "boolean" },
+              options: {
+                type: "array",
+                items: {
+                  type: "object",
+                  required: ["id", "label"],
+                  properties: {
+                    id: { type: "string" },
+                    label: { type: "string" },
+                    description: { type: "string" },
+                    style: { type: "string", enum: ["default", "primary", "destructive"] },
+                  },
+                },
+              },
+            },
+          },
+        },
+        waitSeconds: { type: "number", description: "Seconds to wait before returning pending handle (default 50)" },
+        ttlSeconds: { type: "number", description: "Card expiry in seconds (default 1200)" },
+        idempotencyKey: { type: "string", description: "Deduplication key so retries reuse the same card" },
+      },
+    },
+  },
+  {
+    name: "owner_request_approval",
+    description:
+      "Send an advisory webxdc-native ask v1 approval card (Approve / Deny) to the paired owner. For hard enforcement use `webxdc-native hook`.",
+    inputSchema: {
+      type: "object",
+      required: ["title", "prompt", "details"],
+      properties: {
+        title: { type: "string", description: "Short action title (1-80 chars)" },
+        origin: { type: "string", description: "Optional project/agent label" },
+        prompt: { type: "string", description: "Clear question (1-500 chars)" },
+        details: { type: "string", description: "Exact parameters/preview to approve (1-500 chars; no secrets)" },
+        approveLabel: { type: "string" },
+        denyLabel: { type: "string" },
+        waitSeconds: { type: "number", description: "Seconds to wait (default 50)" },
+        ttlSeconds: { type: "number", description: "Card expiry in seconds (default 1200)" },
+        idempotencyKey: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "owner_wait",
+    description: "Wait for an existing pending card by cardId (idempotent).",
+    inputSchema: {
+      type: "object",
+      required: ["cardId"],
+      properties: {
+        cardId: { type: "string" },
+        waitSeconds: { type: "number", description: "Seconds to wait (default 50)" },
+      },
+    },
+  },
+  {
+    name: "owner_cancel",
+    description: "Explicitly cancel an open card and echo cancelled to the owner's device.",
+    inputSchema: {
+      type: "object",
+      required: ["cardId"],
+      properties: {
+        cardId: { type: "string" },
+      },
+    },
+  },
+] as const;
+
+export async function startMcpStdioServer(client: DaemonClient): Promise<void> {
+  const server = new Server(
+    { name: "webxdc-native-mcp", version: "0.1.0" },
+    { capabilities: { tools: {} } },
+  );
+
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    tools: [...TOOLS],
+  }));
+
+  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    const name = request.params.name;
+    const args = (request.params.arguments ?? {}) as Record<string, unknown>;
+    const waitSeconds = typeof args.waitSeconds === "number" ? args.waitSeconds : 50;
+    const timeoutMs = Math.max(15_000, (waitSeconds + 15) * 1000);
+
+    try {
+      let result: unknown;
+      if (name === "owner_send") {
+        result = await client.call("send", args, { timeoutMs: 15_000 });
+      } else if (name === "owner_ask") {
+        result = await client.call<CardResult>("ask", { ...args, waitSeconds }, { timeoutMs });
+      } else if (name === "owner_request_approval") {
+        result = await client.call<CardResult>("approve", { ...args, waitSeconds }, { timeoutMs });
+      } else if (name === "owner_wait") {
+        result = await client.call<CardResult>("wait", { ...args, waitSeconds }, { timeoutMs });
+      } else if (name === "owner_cancel") {
+        result = await client.call<CardResult>("cancel", args, { timeoutMs: 15_000 });
+      } else {
+        return {
+          isError: true,
+          content: [{ type: "text", text: `Unknown tool: ${name}` }],
+        };
+      }
+
+      return {
+        content: [{ type: "text", text: JSON.stringify(result) }],
+      };
+    } catch (err) {
+      return {
+        isError: true,
+        content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }],
+      };
+    }
+  });
+
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
+}

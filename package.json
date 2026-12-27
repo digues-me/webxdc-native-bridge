@@ -1,0 +1,35 @@
+{
+  "name": "webxdc-native-mcp",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Local single-owner Delta Chat daemon, CLI, Skill, hook, and MCP server for webxdc-native ask v1",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "bin": {
+    "webxdc-native": "./bin/webxdc-native.mjs"
+  },
+  "files": [
+    "bin/",
+    "dist/",
+    "skills/",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node -e \"import('node:fs').then(fs => fs.cpSync('vendor', 'dist/vendor', { recursive: true }))\"",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/ask.test.ts test/daemon.test.ts test/hook-and-mcp.test.ts",
+    "dev": "node src/cli.ts"
+  },
+  "dependencies": {
+    "@deltachat/jsonrpc-client": "2.73.0",
+    "@deltachat/stdio-rpc-server": "2.73.0",
+    "@modelcontextprotocol/sdk": "1.32.3"
+  },
+  "devDependencies": {
+    "@types/node": "22.15.3",
+    "typescript": "5.8.3"
+  }
+}

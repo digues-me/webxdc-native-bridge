@@ -18,6 +18,7 @@
     "LICENSE"
   ],
   "scripts": {
+    "prepare": "npm run build",
     "build": "tsc -p tsconfig.json && node -e \"import('node:fs').then(fs => fs.cpSync('vendor', 'dist/vendor', { recursive: true }))\"",
     "typecheck": "tsc --noEmit",
     "test": "node --test test/ask.test.ts test/daemon.test.ts test/hook-and-mcp.test.ts",

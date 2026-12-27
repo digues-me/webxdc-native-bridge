@@ -130,7 +130,8 @@ export class DaemonClient {
   }
 
   async #spawnDaemon(): Promise<void> {
-    const cliEntry = fileURLToPath(new URL("./cli.ts", import.meta.url));
+    const cliFile = import.meta.url.endsWith(".ts") ? "./cli.ts" : "./cli.js";
+    const cliEntry = fileURLToPath(new URL(cliFile, import.meta.url));
     const child = spawn(
       process.execPath,
       [cliEntry, "serve", "--data-dir", this.#paths.dataDir],

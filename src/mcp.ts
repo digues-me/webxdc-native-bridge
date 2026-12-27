@@ -83,7 +83,7 @@ const TOOLS = [
   {
     name: "owner_request_approval",
     description:
-      "Send an advisory webxdc-native ask v1 approval card (Approve / Deny) to the paired owner. For hard enforcement use `webxdc-native hook`.",
+      "Send an advisory webxdc-native ask v1 approval card (Approve / Deny) to the paired owner. For hard enforcement use `webxdc-native-bridge hook`.",
     inputSchema: {
       type: "object",
       required: ["title", "prompt", "details"],

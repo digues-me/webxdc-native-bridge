@@ -17,6 +17,7 @@ export interface DaemonPaths {
 export function resolveDaemonPaths(customDataDir?: string): DaemonPaths {
   const dataDir =
     customDataDir?.trim() ||
+    process.env.WEBXDC_NATIVE_BRIDGE_DIR?.trim() ||
     process.env.WEBXDC_NATIVE_DIR?.trim() ||
     join(homedir(), ".webxdc-native");
   return {
@@ -153,7 +154,7 @@ export class DaemonClient {
       }
     }
     throw new Error(
-      "Timed out waiting for webxdc-native daemon to start (have you run `webxdc-native setup`?)",
+      "Timed out waiting for webxdc-native-bridge daemon to start (have you run `webxdc-native-bridge setup`?)",
     );
   }
 

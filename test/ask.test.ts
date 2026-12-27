@@ -29,6 +29,17 @@ describe("ask v1 conformance fixtures", () => {
     assert.equal(files.length, 11);
   });
 
+  it("ships a valid webxdc-native v1 manifest using the `type` field", () => {
+    const manifestPath = join(dirname(FIXTURES_DIR), "native.json");
+    const raw = readFileSync(manifestPath, "utf8");
+    assert.ok(Buffer.byteLength(raw, "utf8") <= 1024);
+    const manifest = JSON.parse(raw) as Record<string, unknown>;
+    assert.equal(manifest.schema, 1);
+    assert.equal(manifest.type, "ask");
+    assert.equal(manifest.version, 1);
+    assert.equal("profile" in manifest, false);
+  });
+
   for (const file of files) {
     it(`passes fixture ${file}`, () => {
       const fixture = JSON.parse(readFileSync(join(FIXTURES_DIR, file), "utf8")) as {

@@ -308,7 +308,7 @@ export class WebxdcNativeDaemon {
   #requireOwner() {
     const owner = this.#store.getOwner();
     if (!owner) {
-      throw new Error("No owner paired yet. Run `webxdc-native setup` first.");
+      throw new Error("No owner paired yet. Run `webxdc-native-bridge setup` first.");
     }
     return owner;
   }

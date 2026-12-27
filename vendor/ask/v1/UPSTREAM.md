@@ -1,9 +1,8 @@
-# Vendored `ask` v1 assets
+# Vendored upstream files (`webxdc-native` `ask` v1)
 
-Copied from `digues-me/webxdc-native` (MIT License):
-- Commit: `2b88b80ac3b3394f7082290e9fbcab6f7009900c` (`feat/ask-v1-multi-questions`)
-- Source paths:
-  - `reference/ask/v1/{index.html,manifest.toml,native.json,reduce.js}`
+- Upstream repo: https://github.com/digues-me/webxdc-native
+- Commit: `c328f49` (PR #7, `feat/align-ask-v1-batch-and-spec-docs`)
+- License: MIT License, Copyright (c) 2026 webxdc-native contributors
+- Files:
+  - `reference/ask/v1/{native.json,reduce.js,index.html,manifest.toml}`
   - `fixtures/ask/v1/*.json` (11 conformance fixtures)
-
-Note: `ask` v1 in `webxdc-native` is currently marked as draft.

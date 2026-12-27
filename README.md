@@ -1,6 +1,6 @@
 # webxdc-native-bridge
 
-Local single-owner Delta Chat daemon, CLI, installable `SKILL.md`, Claude/Codex approval hook, and MCP stdio server for [`webxdc-native`](https://github.com/digues-me/webxdc-native) `ask` v1 (draft).
+Local single-owner Delta Chat daemon, CLI, installable `SKILL.md`, Claude/Codex approval hook, and MCP stdio server for [`webxdc-native`](https://github.com/digues-me/webxdc-native) (starting with `ask` v1, draft).
 
 Connect **any** agent (Claude Code, Codex, Pi, OpenCode, Cursor, OpenClaw, or a `t3os` worker) to your phone over encrypted 1:1 Delta Chat / Digues with native interactive cards (single question, 2-4 question `1/N` batches, and Approve/Deny cards) — with zero AI provider lock-in.
 

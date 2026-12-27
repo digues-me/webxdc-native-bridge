@@ -2,8 +2,9 @@
 name: webxdc-native
 description: >-
   Talk to the paired human owner over encrypted 1:1 Delta Chat / Digues using
-  native interactive `webxdc-native` `ask` v1 cards (single question, 2-4
-  question `1/N` batches, and approvals) via the local `webxdc-native` CLI.
+  native interactive `webxdc-native` cards (starting with `ask` v1: single
+  question, 2-4 question `1/N` batches, and approvals) via the local
+  `webxdc-native` CLI.
 ---
 
 # webxdc-native (Delta Chat / Digues owner bridge)

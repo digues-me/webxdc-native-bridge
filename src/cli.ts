@@ -21,7 +21,7 @@ function readStdinText(): string {
 }
 
 function printHelp(): void {
-  console.log(`webxdc-native — Single-owner Delta Chat daemon, CLI, hook & MCP server for webxdc-native ask v1
+  console.log(`webxdc-native — Single-owner Delta Chat daemon, CLI, hook & MCP server for webxdc-native
 
 Usage:
   webxdc-native setup [--account-uri <dcaccount:...>] [--bot-name <name>] [--data-dir <dir>]

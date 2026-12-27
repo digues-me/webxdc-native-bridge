@@ -127,7 +127,7 @@ const TOOLS = [
 
 export async function startMcpStdioServer(client: DaemonClient): Promise<void> {
   const server = new Server(
-    { name: "webxdc-native-mcp", version: "0.1.0" },
+    { name: "webxdc-native-bridge", version: "0.1.0" },
     { capabilities: { tools: {} } },
   );
 

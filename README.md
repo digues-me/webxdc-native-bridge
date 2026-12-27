@@ -1,4 +1,4 @@
-# webxdc-native-mcp
+# webxdc-native-bridge
 
 Local single-owner Delta Chat daemon, CLI, installable `SKILL.md`, Claude/Codex approval hook, and MCP stdio server for [`webxdc-native`](https://github.com/digues-me/webxdc-native) `ask` v1 (draft).
 

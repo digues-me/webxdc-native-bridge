@@ -55,7 +55,7 @@ const ALLOWED_AVATAR_STATES = new Set([
 
 const BIDI_REGEX = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
 const CTRL_REGEX = /[\u0000-\u001F\u007F-\u009F\u2028\u2029]/g;
-const SAFE_FILENAME_RE = /^[A-Za-z0-9._-]{1,128}$/;
+const SAFE_FILENAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 export interface PresenceEvent {
   readonly v: 1;

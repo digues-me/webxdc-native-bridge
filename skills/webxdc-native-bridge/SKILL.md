@@ -14,7 +14,7 @@ use the local `webxdc-native-bridge` cli when you need a quick answer, a choice,
 
 - never put secrets, tokens, passwords, or private keys in messages or cards, since webxdc updates stay in the chat history
 - keep messages short for a phone screen. use `ask` cards instead of long option lists in plain text
-- pass a unique `--key <idempotencyKey>` per question or action so retries reuse the same card (reusing a key with different content fails)
+- pass a unique `--key <idempotencyKey>` per `ask` or `approve` call so retries reuse the same card (reusing a key with different content fails)
 - if your shell tool has a short timeout, pass `--wait 30` and resume with `webxdc-native-bridge wait --card <cardId> --wait 30` until `status` is no longer `pending`
 - `webxdc-native-bridge approve` is advisory; real tool blocking comes from `webxdc-native-bridge hook`
 
@@ -70,7 +70,7 @@ webxdc-native-bridge cancel --card c_7f34...
 
 send ephemeral live activity (`presence` v1 over `webxdc_realtime`; status frames are ephemeral after a one-time tiny anchor message):
 ```bash
-webxdc-native-bridge presence --kind thinking --label "Checking tests..." --ttl 8000
+webxdc-native-bridge presence --kind thinking --label "Checking tests..." --ttl-ms 8000
 webxdc-native-bridge presence --kind idle
 ```
 

@@ -20,7 +20,7 @@
 
 ## About
 
-A local single-owner bridge that lets your agents send updates, ask a single question or 2-4 questions in one card, request tool approvals, emit live ephemeral `presence` v1 states over `webxdc_realtime`, and publish animated `bot-avatar` v1 packs using the [webxdc-native](https://github.com/digues-me/webxdc-native) protocol. Live presence and bot avatars render natively in Digues; question and approval cards open as an interactive WebXDC app in Digues, Parla and Delta Chat
+A local single-owner bridge that lets your agents send updates, ask a single question or 2-4 questions in one card, request tool approvals, emit live ephemeral `presence` v1 states over `webxdc_realtime`, and publish animated `bot-avatar` v1 packs using the [webxdc-native](https://github.com/digues-me/webxdc-native) protocol. Question/approval cards, live presence and bot avatars render natively in Digues, with automatic WebXDC `index.html` fallback in Parla and Delta Chat
 
 No AI provider keys and no framework lock-in. One local daemon owns the Delta Chat account and card state over a private `0600` Unix socket. Looking for a complete self-hosted personal agent instead? See [minai](https://github.com/digues-me/minai)
 
@@ -56,10 +56,10 @@ webxdc-native-bridge ask --wait 60 --json '{
 }'
 
 # Send ephemeral live activity (status frames are ephemeral over webxdc_realtime; a tiny anchor card is sent once per chat)
-webxdc-native-bridge presence --kind thinking --label "Running tests..." --ttl 10000
+webxdc-native-bridge presence --kind thinking --label "Running tests..." --ttl-ms 10000
 webxdc-native-bridge presence --kind idle
 
-# Publish an animated bot-avatar v1 pack (also syncs bot profile photo from poster)
+# Publish an animated bot-avatar v1 pack (also syncs bot profile photo from poster on a best-effort basis)
 webxdc-native-bridge avatar --file /path/to/bot.avatar.xdc
 ```
 

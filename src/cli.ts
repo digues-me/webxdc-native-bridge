@@ -33,7 +33,7 @@ Usage:
   webxdc-native-bridge approve --title <t> --prompt <p> [--details <d>] [--wait <seconds>] [--ttl <seconds>] [--key <idempotencyKey>] [--origin <name>] [--no-wait] [--data-dir <dir>]
   webxdc-native-bridge wait --card <cardId> [--wait <seconds>] [--data-dir <dir>]
   webxdc-native-bridge cancel --card <cardId> [--data-dir <dir>]
-  webxdc-native-bridge presence --kind <kind> [--label <text>] [--ttl <ms>] [--data-dir <dir>]
+  webxdc-native-bridge presence --kind <kind> [--label <text>] [--ttl-ms <ms>] [--data-dir <dir>]
   webxdc-native-bridge avatar --file <path.avatar.xdc> [--data-dir <dir>]
   webxdc-native-bridge hook --mode <claude-permission|claude-pretool|codex-pretool> [--ttl <seconds>] [--data-dir <dir>]
   webxdc-native-bridge mcp [--data-dir <dir>]`);
@@ -173,10 +173,11 @@ async function main(): Promise<void> {
         : Number(payload.waitSeconds ?? 1_200);
     const ttlSeconds = Number(parseFlag(args, "--ttl") ?? payload.ttlSeconds ?? 1_200);
     const idempotencyKey = parseFlag(args, "--key") ?? (payload.idempotencyKey as string | undefined);
+    const origin = parseFlag(args, "--origin") ?? (payload.origin as string | undefined);
 
     const res = await client.call<CardResult>(
       "ask",
-      { ...payload, waitSeconds, ttlSeconds, idempotencyKey },
+      { ...payload, origin, waitSeconds, ttlSeconds, idempotencyKey },
       { timeoutMs: Math.max(15_000, (waitSeconds + 15) * 1000) },
     );
     console.log(JSON.stringify(res));
@@ -186,7 +187,7 @@ async function main(): Promise<void> {
   if (cmd === "approve") {
     const title = parseFlag(args, "--title") ?? "Approval";
     const prompt = parseFlag(args, "--prompt") ?? "";
-    const details = parseFlag(args, "--details") ?? "";
+    const details = parseFlag(args, "--details");
     const origin = parseFlag(args, "--origin");
     const waitFlag = parseFlag(args, "--wait");
     const waitSeconds = hasFlag(args, "--no-wait") ? 0 : Number(waitFlag ?? "1200");
@@ -227,7 +228,7 @@ async function main(): Promise<void> {
     const kind = parseFlag(args, "--kind");
     if (!kind) throw new Error("--kind <kind> is required");
     const label = parseFlag(args, "--label");
-    const ttlRaw = parseFlag(args, "--ttl");
+    const ttlRaw = parseFlag(args, "--ttl-ms") ?? parseFlag(args, "--ttl");
     const ttlMs = ttlRaw !== undefined ? Number(ttlRaw) : undefined;
     const res = await client.call("presence", { kind, label, ttlMs }, { timeoutMs: 15_000 });
     console.log(JSON.stringify(res));

@@ -94,12 +94,34 @@ export class CardStore {
   }
 
   setOwner(owner: OwnerBinding): void {
+    const prev = this.getOwner();
+    const ownerChanged =
+      prev !== null &&
+      (prev.accountId !== owner.accountId ||
+        prev.contactId !== owner.contactId ||
+        prev.chatId !== owner.chatId);
     this.#db
       .prepare("INSERT OR REPLACE INTO meta(key, value) VALUES('owner', ?)")
       .run(JSON.stringify(owner));
     // Re-pairing invalidates any previous owner's realtime anchor so presence never leaks across owners.
     this.#db.prepare("DELETE FROM meta WHERE key = 'realtime_anchor'").run();
     this.#db.prepare("DELETE FROM meta WHERE key = 'realtime_anchor_msg_id'").run();
+    if (ownerChanged) {
+      const now = Date.now();
+      this.#db
+        .prepare(
+          `UPDATE cards
+           SET status = 'cancelled',
+               outcome_json = ?,
+               echo_sent = 1,
+               updated_at = ?
+           WHERE status = 'pending' AND chat_id != ?`,
+        )
+        .run(JSON.stringify({ state: "cancelled" }), now, owner.chatId);
+      this.#db
+        .prepare("UPDATE cards SET idempotency_key = NULL WHERE chat_id != ?")
+        .run(owner.chatId);
+    }
   }
 
   getRealtimeAnchorMsgId(owner: OwnerBinding): number | null {

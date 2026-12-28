@@ -178,7 +178,7 @@ describe("WebxdcNativeDaemon over Unix socket", () => {
     }
   });
 
-  it("recovers open card after restart and captures offline answer BEFORE expiring it", async () => {
+  it("recovers open question card after restart and captures offline answer BEFORE expiring it, while enforcing strict deadline for approvals", async () => {
     const env = makeTempDaemonDir();
     try {
       let fakeNow = 1_000_000;
@@ -195,21 +195,32 @@ describe("WebxdcNativeDaemon over Unix socket", () => {
       await daemon1.start();
 
       const client = new DaemonClient(env.paths, { autoStart: false });
-      const opened = await client.call<CardResult>("approve", {
+      const openedQuestion = await client.call<CardResult>("ask", {
+        title: "Env",
+        prompt: "Which env?",
+        options: [{ id: "prod", label: "Prod" }],
+        waitSeconds: 0,
+        ttlSeconds: 60,
+      });
+      const questionMsgId = bridge1.cards[0]!.msgId;
+      const openedApproval = await client.call<CardResult>("approve", {
         title: "Push",
         prompt: "Push to main?",
         details: "git push origin main",
         waitSeconds: 0,
         ttlSeconds: 60,
       });
-      const cardMsgId = bridge1.cards[0]!.msgId;
+      const approvalMsgId = bridge1.cards[1]!.msgId;
       await daemon1.close();
 
-      // Advance clock past expiry while daemon is offline, AND owner clicked Approve while offline
+      // Advance clock past expiry while daemon is offline, AND owner replied while offline
       fakeNow += 120_000;
       const store2 = new CardStore(env.paths.sqlitePath);
       const bridge2 = new FakeBridge();
-      bridge2.incomingByMsg.set(cardMsgId, [
+      bridge2.incomingByMsg.set(questionMsgId, [
+        { serial: 1, payload: { v: 1, action: "answer", options: ["prod"] } },
+      ]);
+      bridge2.incomingByMsg.set(approvalMsgId, [
         { serial: 1, payload: { v: 1, action: "answer", options: ["approve"] } },
       ]);
       const daemon2 = new WebxdcNativeDaemon({
@@ -222,9 +233,12 @@ describe("WebxdcNativeDaemon over Unix socket", () => {
       await daemon2.start();
 
       try {
-        const res = await client.call<CardResult>("wait", { cardId: opened.cardId, waitSeconds: 0 });
-        assert.equal(res.status, "answered");
-        assert.equal(res.decision, "approve");
+        const qRes = await client.call<CardResult>("wait", { cardId: openedQuestion.cardId, waitSeconds: 0 });
+        assert.equal(qRes.status, "answered");
+        assert.deepEqual(qRes.options, ["prod"]);
+
+        const aRes = await client.call<CardResult>("wait", { cardId: openedApproval.cardId, waitSeconds: 0 });
+        assert.equal(aRes.status, "expired");
       } finally {
         await daemon2.close();
       }

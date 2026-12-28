@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { codePointLength, escapeControlAndBidi } from "./ask.ts";
 import type { CardResult, DaemonClient } from "./protocol.ts";
@@ -79,21 +79,19 @@ export async function evaluateApprovalHook(
 
     const input = rawInput as HookInput;
 
-    // Guard against misconfigured hook mode vs event name.
-    if (typeof input.hook_event_name === "string") {
-      if (mode === "claude-permission" && input.hook_event_name !== "PermissionRequest") {
-        return deny(`Hook mode "claude-permission" cannot handle event "${input.hook_event_name}".`);
-      }
-      if (
-        (mode === "claude-pretool" || mode === "codex-pretool") &&
-        input.hook_event_name !== "PreToolUse"
-      ) {
-        return deny(`Hook mode "${mode}" cannot handle event "${input.hook_event_name}".`);
-      }
+    // Guard against missing or misconfigured hook mode vs event name.
+    const expectedEvent = mode === "claude-permission" ? "PermissionRequest" : "PreToolUse";
+    if (typeof input.hook_event_name !== "string" || input.hook_event_name !== expectedEvent) {
+      return deny(
+        `Hook mode "${mode}" requires hook_event_name "${expectedEvent}" (got ${JSON.stringify(input.hook_event_name)}).`,
+      );
     }
 
     if (typeof input.tool_name !== "string" || !input.tool_name.trim()) {
       return deny("Missing or invalid tool_name in hook payload.");
+    }
+    if (input.tool_input === undefined) {
+      return deny("Missing tool_input in hook payload.");
     }
     const toolName = input.tool_name.trim();
     const cwd = typeof input.cwd === "string" && input.cwd.trim() ? input.cwd.trim() : undefined;
@@ -102,7 +100,7 @@ export async function evaluateApprovalHook(
     const serializedArgs =
       typeof input.tool_input === "string"
         ? input.tool_input
-        : JSON.stringify(input.tool_input ?? {}, null, 2);
+        : JSON.stringify(input.tool_input, null, 2);
     const fullDetailsRaw = cwd ? `cwd: ${cwd}\n${serializedArgs}` : serializedArgs;
     const safeArgs = escapeControlAndBidi(fullDetailsRaw);
 
@@ -119,8 +117,10 @@ export async function evaluateApprovalHook(
 
     let detailsText = safeArgs;
     if (codePointLength(safeArgs) > 500) {
-      // Unique short ref ties the preamble text unambiguously to this approval card.
-      const ref = randomUUID().slice(0, 6).toUpperCase();
+      // Deterministic ref when idempotencyKey is set so retries produce identical card details.
+      const ref = idempotencyKey
+        ? createHash("sha256").update(idempotencyKey).digest("hex").slice(0, 6).toUpperCase()
+        : randomUUID().slice(0, 6).toUpperCase();
       await client.call<{ messageId: number }>(
         "send",
         { text: `[Ref #${ref}] Approval details for ${toolName}:\n\n${safeArgs}` },

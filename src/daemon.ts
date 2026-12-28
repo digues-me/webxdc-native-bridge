@@ -194,6 +194,10 @@ export class WebxdcNativeDaemon {
   async processUpdatesForMsg(msgId: number): Promise<void> {
     const card = this.#store.getCardByMsgId(msgId);
     if (!card || card.status !== "pending") return;
+    const owner = this.#store.getOwner();
+    if (owner && card.chatId !== owner.chatId) return;
+    // Enforce strict expiry deadline for approvals so stale taps after timeout never approve.
+    if (card.kind === "approval" && this.#now() >= card.expiresAt) return;
 
     const updates = await this.#transport.fetchWebxdcUpdates(msgId);
     for (const u of updates) {
@@ -248,8 +252,9 @@ export class WebxdcNativeDaemon {
     for (const card of this.#store.getOpenCards()) {
       if (now < card.expiresAt) continue;
 
-      // Re-read updates right before expiring (handles Mac sleep/wake).
-      if (card.msgId !== null) {
+      // Re-read updates right before expiring for ordinary questions (handles Mac sleep/wake).
+      // Approvals have a strict deadline and never accept answers after expiresAt.
+      if (card.kind !== "approval" && card.msgId !== null) {
         try {
           await this.processUpdatesForMsg(card.msgId);
         } catch {
@@ -385,6 +390,9 @@ export class WebxdcNativeDaemon {
         const text = typeof sendParams.text === "string" ? sendParams.text.toWellFormed().trim() : "";
         if (!text) throw new Error("text must be non-empty");
         const messageId = await this.#transport.sendText(owner.chatId, text);
+        if (this.#activePresence) {
+          void this.#handlePresence({ kind: "idle" }).catch(() => {});
+        }
         return { messageId };
       }
 
@@ -684,10 +692,7 @@ export class WebxdcNativeDaemon {
       const startedAt = this.#now();
       this.#activePresence = { msgId, event: built.event, frame, startedAt };
       this.#scheduleRetransmitBurst(msgId, frame, gen, [500, 1_500, 3_000]);
-      const refreshMs =
-        built.event.ttlMs < 3_500
-          ? Math.max(1_000, Math.floor(built.event.ttlMs * 0.5))
-          : Math.max(3_500, Math.floor(built.event.ttlMs * 0.5));
+      const refreshMs = Math.max(3_000, Math.floor(built.event.ttlMs * 0.5));
       this.#presenceRefreshTimer = setInterval(() => {
         if (this.#closed || this.#presenceGen !== gen) {
           this.#clearPresenceTimers();

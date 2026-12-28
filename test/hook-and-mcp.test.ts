@@ -92,11 +92,27 @@ describe("Approval hooks (fail-closed) and MCP stdio server", () => {
       await daemon.start();
 
       try {
+        // Missing hook_event_name or tool_input -> denied fail-closed
+        const missingEvent = await evaluateApprovalHook(
+          "claude-permission",
+          { tool_name: "Bash", tool_input: { command: "ls" } },
+          deadClient,
+          { ttlSeconds: 30 },
+        );
+        assert.ok(missingEvent.stdout?.includes('"behavior":"deny"'));
+        const missingInput = await evaluateApprovalHook(
+          "codex-pretool",
+          { hook_event_name: "PreToolUse", tool_name: "Bash" },
+          deadClient,
+          { ttlSeconds: 30 },
+        );
+        assert.equal(missingInput.exitCode, 2);
+
         // Explicit deny -> blocks
         bridge.autoDecision = "deny";
         const denied = await evaluateApprovalHook(
           "codex-pretool",
-          { tool_name: "Bash", tool_input: { command: "git push --force" }, cwd: "/tmp/digues" },
+          { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "git push --force" }, cwd: "/tmp/digues" },
           deadClient,
           { ttlSeconds: 30 },
         );
@@ -106,7 +122,7 @@ describe("Approval hooks (fail-closed) and MCP stdio server", () => {
         bridge.autoDecision = "approve";
         const approved = await evaluateApprovalHook(
           "claude-permission",
-          { tool_name: "Bash", tool_input: { command: "git push origin feat" }, cwd: "/tmp/digues" },
+          { hook_event_name: "PermissionRequest", tool_name: "Bash", tool_input: { command: "git push origin feat" }, cwd: "/tmp/digues" },
           deadClient,
           { ttlSeconds: 30 },
         );

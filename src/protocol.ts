@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AskBatchAnswer, AskOptionInput, BatchQuestionItemInput } from "./ask.ts";
+import type { PresenceKind } from "./presence.ts";
 import type { CardStatus } from "./store.ts";
 
 export interface DaemonPaths {
@@ -68,6 +69,32 @@ export interface CancelParams {
   cardId: string;
 }
 
+export interface PresenceParams {
+  kind: PresenceKind;
+  label?: string;
+  ttlMs?: number;
+}
+
+export interface AvatarParams {
+  file: string;
+}
+
+export interface PresenceResult {
+  sent: boolean;
+  throttled?: boolean;
+  msgId: number;
+  kind: PresenceKind;
+  label?: string;
+  ttlMs: number;
+}
+
+export interface AvatarResult {
+  messageId: number;
+  rev: number;
+  stateCount: number;
+  selfAvatarSynced?: boolean;
+}
+
 export interface CardResult {
   cardId: string;
   status: CardStatus;
@@ -92,6 +119,8 @@ export type RpcRequest =
   | { id: string; method: "approve"; params: ApproveParams }
   | { id: string; method: "wait"; params: WaitParams }
   | { id: string; method: "cancel"; params: CancelParams }
+  | { id: string; method: "presence"; params: PresenceParams }
+  | { id: string; method: "avatar"; params: AvatarParams }
   | { id: string; method: "status"; params: Record<string, never> }
   | { id: string; method: "shutdown"; params: Record<string, never> };
 

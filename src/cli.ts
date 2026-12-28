@@ -33,6 +33,8 @@ Usage:
   webxdc-native-bridge approve --title <t> --prompt <p> [--details <d>] [--wait <seconds>] [--ttl <seconds>] [--key <idempotencyKey>] [--origin <name>] [--no-wait] [--data-dir <dir>]
   webxdc-native-bridge wait --card <cardId> [--wait <seconds>] [--data-dir <dir>]
   webxdc-native-bridge cancel --card <cardId> [--data-dir <dir>]
+  webxdc-native-bridge presence --kind <kind> [--label <text>] [--ttl <ms>] [--data-dir <dir>]
+  webxdc-native-bridge avatar --file <path.avatar.xdc> [--data-dir <dir>]
   webxdc-native-bridge hook --mode <claude-permission|claude-pretool|codex-pretool> [--ttl <seconds>] [--data-dir <dir>]
   webxdc-native-bridge mcp [--data-dir <dir>]`);
 }
@@ -217,6 +219,26 @@ async function main(): Promise<void> {
     const cardId = parseFlag(args, "--card");
     if (!cardId) throw new Error("--card <cardId> is required");
     const res = await client.call<CardResult>("cancel", { cardId }, { timeoutMs: 15_000 });
+    console.log(JSON.stringify(res));
+    return;
+  }
+
+  if (cmd === "presence") {
+    const kind = parseFlag(args, "--kind");
+    if (!kind) throw new Error("--kind <kind> is required");
+    const label = parseFlag(args, "--label");
+    const ttlRaw = parseFlag(args, "--ttl");
+    const ttlMs = ttlRaw !== undefined ? Number(ttlRaw) : undefined;
+    const res = await client.call("presence", { kind, label, ttlMs }, { timeoutMs: 15_000 });
+    console.log(JSON.stringify(res));
+    return;
+  }
+
+  if (cmd === "avatar") {
+    const file = parseFlag(args, "--file");
+    if (!file) throw new Error("--file <path.avatar.xdc> is required");
+    const { resolve } = await import("node:path");
+    const res = await client.call("avatar", { file: resolve(file) }, { timeoutMs: 30_000 });
     console.log(JSON.stringify(res));
     return;
   }

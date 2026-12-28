@@ -20,7 +20,7 @@
 
 ## About
 
-A local single-owner bridge that lets your agents send updates, ask a single question or 2–4 questions in one card, and request tool approvals using the [webxdc-native](https://github.com/digues-me/webxdc-native) protocol (`ask` v1, draft). Cards render natively in Digues (builds with `ask` v1 support) and fall back to an interactive WebXDC app in Parla and Delta Chat
+A local single-owner bridge that lets your agents send updates, ask a single question or 2-4 questions in one card, request tool approvals, emit live ephemeral `presence` v1 states over `webxdc_realtime`, and publish animated `bot-avatar` v1 packs using the [webxdc-native](https://github.com/digues-me/webxdc-native) protocol. Live presence and bot avatars render natively in Digues; question and approval cards open as an interactive WebXDC app in Digues, Parla and Delta Chat
 
 No AI provider keys and no framework lock-in. One local daemon owns the Delta Chat account and card state over a private `0600` Unix socket. Looking for a complete self-hosted personal agent instead? See [minai](https://github.com/digues-me/minai)
 
@@ -54,6 +54,13 @@ webxdc-native-bridge ask --wait 60 --json '{
   "prompt": "Did this reach you?",
   "options": [{"id": "yes", "label": "Yes", "style": "primary"}]
 }'
+
+# Send ephemeral live activity (status frames are ephemeral over webxdc_realtime; a tiny anchor card is sent once per chat)
+webxdc-native-bridge presence --kind thinking --label "Running tests..." --ttl 10000
+webxdc-native-bridge presence --kind idle
+
+# Publish an animated bot-avatar v1 pack (also syncs bot profile photo from poster)
+webxdc-native-bridge avatar --file /path/to/bot.avatar.xdc
 ```
 
 - `setup` creates a dedicated account on `nine.testrun.org` by default (`--account-uri` / `DC_ACCOUNT_URI` to override) and prints two invite links (one for Digues, one for Parla and Delta Chat)
@@ -72,7 +79,7 @@ Or copy `skills/webxdc-native-bridge` directly into `~/.claude/skills/` (Claude 
 
 ### MCP stdio
 
-Exposes `owner_send`, `owner_ask`, `owner_request_approval`, `owner_wait` and `owner_cancel` (50 s default wait)
+Exposes `owner_send`, `owner_ask`, `owner_request_approval`, `owner_wait`, `owner_cancel`, `owner_presence` and `owner_set_avatar` (50 s default wait for cards)
 
 ```sh
 # Claude Code

@@ -17,6 +17,9 @@ class FakeBridge implements BridgeTransport {
   readonly cards: Array<{ chatId: number; cardId: string; msgId: number; snapshot: AskSnapshot }> = [];
   readonly echoes: Array<{ msgId: number; snapshot: AskSnapshot; isOpening: boolean }> = [];
   readonly incomingByMsg = new Map<number, Array<{ serial: number; payload: unknown }>>();
+  readonly realtimeFrames: Array<{ msgId: number; data: Uint8Array }> = [];
+  readonly advertised: number[] = [];
+  readonly avatars: Array<{ chatId: number; filePath: string; filename: string; msgId: number }> = [];
   failNextTerminalEcho = false;
 
   async startAndSync(onCardUpdate: (msgId: number) => Promise<void>): Promise<void> {
@@ -41,6 +44,24 @@ class FakeBridge implements BridgeTransport {
       throw new Error("Simulated transient network error");
     }
     this.echoes.push({ msgId, snapshot, isOpening });
+  }
+
+  async sendPresenceChannelCard(_chatId: number): Promise<number> {
+    return this.#nextMsgId++;
+  }
+
+  async sendBotAvatarPack(chatId: number, filePath: string, filename: string): Promise<number> {
+    const msgId = this.#nextMsgId++;
+    this.avatars.push({ chatId, filePath, filename, msgId });
+    return msgId;
+  }
+
+  async advertiseRealtime(msgId: number): Promise<void> {
+    this.advertised.push(msgId);
+  }
+
+  async sendRealtimeData(msgId: number, data: Uint8Array): Promise<void> {
+    this.realtimeFrames.push({ msgId, data });
   }
 
   async fetchWebxdcUpdates(msgId: number): Promise<Array<{ serial: number; payload: unknown }>> {

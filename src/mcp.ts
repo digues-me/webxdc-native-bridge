@@ -123,6 +123,48 @@ const TOOLS = [
       },
     },
   },
+  {
+    name: "owner_presence",
+    description:
+      "Send an ephemeral webxdc-native presence v1 activity state (e.g. thinking, working, searching, waiting_for_user, done, error, idle) over webxdc_realtime (uses a one-time tiny anchor message per chat).",
+    inputSchema: {
+      type: "object",
+      required: ["kind"],
+      properties: {
+        kind: {
+          type: "string",
+          enum: [
+            "typing",
+            "recording_voice",
+            "recording_video",
+            "uploading",
+            "idle",
+            "thinking",
+            "searching",
+            "working",
+            "waiting_for_user",
+            "speaking",
+            "done",
+            "error",
+          ],
+        },
+        label: { type: "string", description: "Optional short single-line status label (1-60 chars)" },
+        ttlMs: { type: "integer", description: "Auto-expire TTL in ms (1000-15000, default 6000)" },
+      },
+    },
+  },
+  {
+    name: "owner_set_avatar",
+    description:
+      "Send a validated webxdc-native bot-avatar v1 (.avatar.xdc) animated avatar pack to the owner's 1:1 chat.",
+    inputSchema: {
+      type: "object",
+      required: ["file"],
+      properties: {
+        file: { type: "string", description: "Absolute path to a .avatar.xdc pack (<= 1 MB)" },
+      },
+    },
+  },
 ] as const;
 
 export async function startMcpStdioServer(client: DaemonClient): Promise<void> {
@@ -153,6 +195,10 @@ export async function startMcpStdioServer(client: DaemonClient): Promise<void> {
         result = await client.call<CardResult>("wait", { ...args, waitSeconds }, { timeoutMs });
       } else if (name === "owner_cancel") {
         result = await client.call<CardResult>("cancel", args, { timeoutMs: 15_000 });
+      } else if (name === "owner_presence") {
+        result = await client.call("presence", args, { timeoutMs: 15_000 });
+      } else if (name === "owner_set_avatar") {
+        result = await client.call("avatar", args, { timeoutMs: 30_000 });
       } else {
         return {
           isError: true,

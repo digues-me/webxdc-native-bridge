@@ -1,8 +1,8 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { chmodSync, existsSync, mkdirSync, unlinkSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
-import { dirname } from "node:path";
+import { dirname, extname, join } from "node:path";
 import {
   buildOpenApprovalSnapshot,
   buildOpenBatchQuestionSnapshot,
@@ -14,12 +14,22 @@ import {
   type TerminalOutcome,
 } from "./ask.ts";
 import type { BridgeTransport } from "./deltachat.ts";
+import {
+  buildPresenceEvent,
+  encodeControlFrame,
+  type PresenceEvent,
+  validateBotAvatarXdcFile,
+} from "./presence.ts";
 import type {
   ApproveParams,
   AskParams,
+  AvatarParams,
+  AvatarResult,
   CancelParams,
   CardResult,
   DaemonPaths,
+  PresenceParams,
+  PresenceResult,
   RpcRequest,
   RpcResponse,
   SendParams,
@@ -57,6 +67,17 @@ export class WebxdcNativeDaemon {
   #server: Server | null = null;
   #sweepTimer: NodeJS.Timeout | null = null;
   #closed = false;
+  readonly #realtimeSid = randomBytes(16).toString("hex");
+  #realtimeSeq = 0;
+  readonly #advertisedMsgIds = new Set<number>();
+  #anchorPromise: Promise<number> | null = null;
+  #lastPresenceSentAt = 0;
+  #lastPresenceKey = "";
+  #presenceGen = 0;
+  #activePresence: { msgId: number; event: PresenceEvent; frame: Uint8Array; startedAt: number } | null = null;
+  #presenceRefreshTimer: NodeJS.Timeout | null = null;
+  #presenceBurstTimers: NodeJS.Timeout[] = [];
+  #warmJoinTimer: NodeJS.Timeout | null = null;
 
   constructor(options: DaemonOptions) {
     this.#paths = options.paths;
@@ -82,7 +103,12 @@ export class WebxdcNativeDaemon {
         }
       },
       this.#syncWaitMs,
+      (msgId) => {
+        this.#handleRealtimeAdvertisement(msgId);
+      },
     );
+
+    this.#warmJoinPersistedAnchor();
 
     // 2. Purge any orphaned card intents left behind by a crash before send completed.
     this.#store.purgeOrphanedIntents();
@@ -140,6 +166,11 @@ export class WebxdcNativeDaemon {
     if (this.#sweepTimer) {
       clearInterval(this.#sweepTimer);
       this.#sweepTimer = null;
+    }
+    this.#clearPresenceTimers();
+    if (this.#warmJoinTimer) {
+      clearTimeout(this.#warmJoinTimer);
+      this.#warmJoinTimer = null;
     }
     for (const socket of this.#sockets) {
       socket.destroy();
@@ -396,6 +427,14 @@ export class WebxdcNativeDaemon {
         return this.#formatCardResult(finalCard);
       }
 
+      case "presence": {
+        return this.#handlePresence(params as unknown as PresenceParams);
+      }
+
+      case "avatar": {
+        return this.#handleAvatar(params as unknown as AvatarParams);
+      }
+
       default:
         throw new Error(`Unknown RPC method: ${String((req as { method: unknown }).method)}`);
     }
@@ -507,6 +546,209 @@ export class WebxdcNativeDaemon {
 
     const waited = await this.#waitForCard(stored, params.waitSeconds ?? 50);
     return this.#formatCardResult(waited);
+  }
+
+  async #ensureRealtimeAnchorMsgId(): Promise<number> {
+    const owner = this.#requireOwner();
+    const existing = this.#store.getRealtimeAnchorMsgId(owner);
+    if (existing !== null) return existing;
+    if (this.#anchorPromise) return this.#anchorPromise;
+
+    this.#anchorPromise = (async () => {
+      try {
+        const msgId = await this.#transport.sendPresenceChannelCard(owner.chatId);
+        this.#store.setRealtimeAnchorMsgId(owner, msgId);
+        return msgId;
+      } finally {
+        this.#anchorPromise = null;
+      }
+    })();
+    return this.#anchorPromise;
+  }
+
+  #clearPresenceTimers(): void {
+    if (this.#presenceRefreshTimer) {
+      clearInterval(this.#presenceRefreshTimer);
+      this.#presenceRefreshTimer = null;
+    }
+    for (const timer of this.#presenceBurstTimers) {
+      clearTimeout(timer);
+    }
+    this.#presenceBurstTimers = [];
+  }
+
+  #scheduleRetransmitBurst(msgId: number, frame: Uint8Array, gen: number, delaysMs: number[]): void {
+    for (const delayMs of delaysMs) {
+      const timer = setTimeout(() => {
+        if (this.#closed || this.#presenceGen !== gen) return;
+        void this.#transport.sendRealtimeData(msgId, frame).catch(() => {});
+      }, delayMs);
+      timer.unref();
+      this.#presenceBurstTimers.push(timer);
+    }
+  }
+
+  #handleRealtimeAdvertisement(msgId: number): void {
+    const active = this.#activePresence;
+    if (!active || active.msgId !== msgId) return;
+    this.#scheduleRetransmitBurst(active.msgId, active.frame, this.#presenceGen, [500, 1_500, 3_000]);
+  }
+
+  #warmJoinPersistedAnchor(): void {
+    const owner = this.#store.getOwner();
+    if (!owner) return;
+    const anchorMsgId = this.#store.getRealtimeAnchorMsgId(owner);
+    if (anchorMsgId === null) return;
+    const idleBuilt = buildPresenceEvent({ kind: "idle" });
+    if (!idleBuilt.ok) return;
+    const idleFrame = encodeControlFrame(this.#realtimeSid, this.#realtimeSeq++, idleBuilt.event);
+    void this.#transport.sendRealtimeData(anchorMsgId, idleFrame).catch(() => {});
+    this.#warmJoinTimer = setTimeout(() => {
+      this.#warmJoinTimer = null;
+      if (this.#closed) return;
+      void this.#transport
+        .advertiseRealtime(anchorMsgId)
+        .then(() => {
+          this.#advertisedMsgIds.add(anchorMsgId);
+        })
+        .catch(() => {});
+    }, 3_000);
+    this.#warmJoinTimer.unref();
+  }
+
+  async #handlePresence(params: PresenceParams): Promise<PresenceResult> {
+    this.#requireOwner();
+    const built = buildPresenceEvent({
+      kind: params.kind,
+      label: params.label,
+      ttlMs: params.ttlMs,
+    });
+    if (!built.ok) throw new Error(built.error);
+
+    const msgId = await this.#ensureRealtimeAnchorMsgId();
+    const now = this.#now();
+    const key = `${built.event.kind}:${built.event.label ?? ""}`;
+    const isTerminal =
+      built.event.kind === "idle" || built.event.kind === "done" || built.event.kind === "error";
+    const isImmediate = isTerminal || key !== this.#lastPresenceKey;
+
+    if (!isImmediate && this.#lastPresenceSentAt > 0 && now - this.#lastPresenceSentAt < 3_000) {
+      return {
+        sent: false,
+        throttled: true,
+        msgId,
+        kind: built.event.kind,
+        ...(built.event.label ? { label: built.event.label } : {}),
+        ttlMs: built.event.ttlMs,
+      };
+    }
+
+    const gen = ++this.#presenceGen;
+    this.#clearPresenceTimers();
+
+    if (!this.#advertisedMsgIds.has(msgId)) {
+      await this.#transport.advertiseRealtime(msgId);
+      if (this.#presenceGen !== gen || this.#closed) {
+        return {
+          sent: false,
+          throttled: false,
+          msgId,
+          kind: built.event.kind,
+          ...(built.event.label ? { label: built.event.label } : {}),
+          ttlMs: built.event.ttlMs,
+        };
+      }
+      this.#advertisedMsgIds.add(msgId);
+    }
+
+    const frame = encodeControlFrame(this.#realtimeSid, this.#realtimeSeq++, built.event);
+    await this.#transport.sendRealtimeData(msgId, frame);
+    if (this.#presenceGen !== gen || this.#closed) {
+      return {
+        sent: true,
+        msgId,
+        kind: built.event.kind,
+        ...(built.event.label ? { label: built.event.label } : {}),
+        ttlMs: built.event.ttlMs,
+      };
+    }
+    this.#lastPresenceSentAt = this.#now();
+    this.#lastPresenceKey = key;
+
+    if (isTerminal) {
+      this.#activePresence = null;
+      if (built.event.kind === "done" || built.event.kind === "error") {
+        this.#scheduleRetransmitBurst(msgId, frame, gen, [500, 1_500]);
+      }
+    } else {
+      const startedAt = this.#now();
+      this.#activePresence = { msgId, event: built.event, frame, startedAt };
+      this.#scheduleRetransmitBurst(msgId, frame, gen, [500, 1_500, 3_000]);
+      const refreshMs =
+        built.event.ttlMs < 3_500
+          ? Math.max(1_000, Math.floor(built.event.ttlMs * 0.5))
+          : Math.max(3_500, Math.floor(built.event.ttlMs * 0.5));
+      this.#presenceRefreshTimer = setInterval(() => {
+        if (this.#closed || this.#presenceGen !== gen) {
+          this.#clearPresenceTimers();
+          return;
+        }
+        if (this.#now() - startedAt > 5 * 60_000) {
+          this.#clearPresenceTimers();
+          this.#activePresence = null;
+          return;
+        }
+        const refreshFrame = encodeControlFrame(this.#realtimeSid, this.#realtimeSeq++, built.event);
+        if (this.#activePresence) {
+          this.#activePresence = { ...this.#activePresence, frame: refreshFrame };
+        }
+        void this.#transport.sendRealtimeData(msgId, refreshFrame).catch(() => {});
+      }, refreshMs);
+      this.#presenceRefreshTimer.unref();
+    }
+
+    return {
+      sent: true,
+      msgId,
+      kind: built.event.kind,
+      ...(built.event.label ? { label: built.event.label } : {}),
+      ttlMs: built.event.ttlMs,
+    };
+  }
+
+  async #handleAvatar(params: AvatarParams): Promise<AvatarResult> {
+    const owner = this.#requireOwner();
+    const filePath = typeof params.file === "string" ? params.file.trim() : "";
+    const validated = validateBotAvatarXdcFile(filePath);
+    if (!validated.ok) throw new Error(validated.error);
+
+    const messageId = await this.#transport.sendBotAvatarPack(
+      owner.chatId,
+      validated.pack.filePath,
+      validated.pack.filename,
+    );
+    // Keep the bot's Delta Chat profile photo in sync with the pack's poster for chat lists and fallback clients.
+    let selfAvatarSynced = false;
+    if (this.#transport.setSelfAvatar) {
+      try {
+        mkdirSync(this.#paths.tempDir, { recursive: true });
+        const ext = extname(validated.pack.posterFilename) || ".png";
+        const posterPath = join(this.#paths.tempDir, `bot-avatar-poster${ext}`);
+        writeFileSync(posterPath, validated.pack.posterBytes);
+        await this.#transport.setSelfAvatar(posterPath);
+        selfAvatarSynced = true;
+      } catch {
+        selfAvatarSynced = false;
+      }
+    }
+    // Keep the dedicated 3 KB `.presence.xdc` anchor separate from `.avatar.xdc`.
+
+    return {
+      messageId,
+      rev: validated.pack.rev,
+      stateCount: validated.pack.stateCount,
+      selfAvatarSynced,
+    };
   }
 
   async #waitForCard(card: StoredCardRow, waitSeconds: number): Promise<StoredCardRow> {

@@ -97,6 +97,50 @@ export class CardStore {
     this.#db
       .prepare("INSERT OR REPLACE INTO meta(key, value) VALUES('owner', ?)")
       .run(JSON.stringify(owner));
+    // Re-pairing invalidates any previous owner's realtime anchor so presence never leaks across owners.
+    this.#db.prepare("DELETE FROM meta WHERE key = 'realtime_anchor'").run();
+    this.#db.prepare("DELETE FROM meta WHERE key = 'realtime_anchor_msg_id'").run();
+  }
+
+  getRealtimeAnchorMsgId(owner: OwnerBinding): number | null {
+    const row = this.#db
+      .prepare("SELECT value FROM meta WHERE key = 'realtime_anchor'")
+      .get() as { value: string } | undefined;
+    if (!row) return null;
+    try {
+      const parsed = JSON.parse(row.value) as {
+        accountId?: unknown;
+        contactId?: unknown;
+        chatId?: unknown;
+        msgId?: unknown;
+      };
+      if (
+        parsed.accountId === owner.accountId &&
+        parsed.contactId === owner.contactId &&
+        parsed.chatId === owner.chatId &&
+        typeof parsed.msgId === "number" &&
+        Number.isInteger(parsed.msgId) &&
+        parsed.msgId > 0
+      ) {
+        return parsed.msgId;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  setRealtimeAnchorMsgId(owner: OwnerBinding, msgId: number): void {
+    this.#db
+      .prepare("INSERT OR REPLACE INTO meta(key, value) VALUES('realtime_anchor', ?)")
+      .run(
+        JSON.stringify({
+          accountId: owner.accountId,
+          contactId: owner.contactId,
+          chatId: owner.chatId,
+          msgId,
+        }),
+      );
   }
 
   findByIdempotencyKey(key: string): StoredCardRow | null {

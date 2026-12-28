@@ -1,0 +1,396 @@
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { basename } from "node:path";
+import { fileURLToPath } from "node:url";
+import { inflateRawSync } from "node:zlib";
+
+export const REALTIME_HEADER_BYTES = 21;
+export const REALTIME_MAX_BYTES = 128_000;
+export const FRAME_TYPE_CONTROL = 0x01;
+
+export const MAX_AVATAR_JSON_BYTES = 8_192;
+export const MAX_AVATAR_STATES = 8;
+export const MAX_AVATAR_LOTTIE_BYTES = 256 * 1024;
+export const MAX_AVATAR_POSTER_BYTES = 512 * 1024;
+export const MAX_AVATAR_ARCHIVE_BYTES = 1024 * 1024;
+
+export type PresenceKind =
+  | "typing"
+  | "recording_voice"
+  | "recording_video"
+  | "uploading"
+  | "idle"
+  | "thinking"
+  | "searching"
+  | "working"
+  | "waiting_for_user"
+  | "speaking"
+  | "done"
+  | "error";
+
+export const VALID_PRESENCE_KINDS = new Set<PresenceKind>([
+  "typing",
+  "recording_voice",
+  "recording_video",
+  "uploading",
+  "idle",
+  "thinking",
+  "searching",
+  "working",
+  "waiting_for_user",
+  "speaking",
+  "done",
+  "error",
+]);
+
+const ALLOWED_AVATAR_STATES = new Set([
+  "idle",
+  "thinking",
+  "searching",
+  "working",
+  "waiting_for_user",
+  "speaking",
+  "done",
+  "error",
+]);
+
+const BIDI_REGEX = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+const CTRL_REGEX = /[\u0000-\u001F\u007F-\u009F\u2028\u2029]/g;
+const SAFE_FILENAME_RE = /^[A-Za-z0-9._-]{1,128}$/;
+
+export interface PresenceEvent {
+  readonly v: 1;
+  readonly t: "presence";
+  readonly kind: PresenceKind;
+  readonly label?: string;
+  readonly ttlMs: number;
+}
+
+export function sanitizeSingleLine(value: string, maxCodePoints: number): string | null {
+  const cleaned = value.toWellFormed().replace(CTRL_REGEX, "").replace(BIDI_REGEX, "").trim();
+  const len = Array.from(cleaned).length;
+  if (len < 1 || len > maxCodePoints) return null;
+  return cleaned;
+}
+
+export function buildPresenceEvent(input: {
+  kind: string;
+  label?: string;
+  ttlMs?: number;
+}): { ok: true; event: PresenceEvent } | { ok: false; error: string } {
+  if (typeof input.kind !== "string" || !VALID_PRESENCE_KINDS.has(input.kind as PresenceKind)) {
+    return { ok: false, error: `Invalid presence kind: ${String(input.kind)}` };
+  }
+  let ttlMs = 6000;
+  if (input.ttlMs !== undefined) {
+    if (!Number.isInteger(input.ttlMs) || input.ttlMs < 1000 || input.ttlMs > 15000) {
+      return { ok: false, error: "ttlMs must be an integer between 1000 and 15000" };
+    }
+    ttlMs = input.ttlMs;
+  }
+
+  let label: string | undefined;
+  if (input.label !== undefined && input.label.trim() !== "") {
+    const clean = sanitizeSingleLine(input.label, 60);
+    if (!clean) {
+      return { ok: false, error: "label must be 1..60 code points after sanitization" };
+    }
+    label = clean;
+  }
+
+  const event: PresenceEvent = {
+    v: 1,
+    t: "presence",
+    kind: input.kind as PresenceKind,
+    ...(label !== undefined ? { label } : {}),
+    ttlMs,
+  };
+  return { ok: true, event };
+}
+
+export function encodeControlFrame(sidHex: string, seq: number, payload: unknown): Uint8Array {
+  if (!/^[0-9a-f]{32}$/.test(sidHex)) {
+    throw new Error("sid must be 32 lowercase hex characters");
+  }
+  if (!Number.isInteger(seq) || seq < 0 || seq > 0xffffffff) {
+    throw new Error("seq must be a uint32");
+  }
+  const body = new TextEncoder().encode(JSON.stringify(payload));
+  if (REALTIME_HEADER_BYTES + body.length > REALTIME_MAX_BYTES) {
+    throw new Error("realtime frame exceeds 128000 bytes");
+  }
+  const out = new Uint8Array(REALTIME_HEADER_BYTES + body.length);
+  out[0] = FRAME_TYPE_CONTROL;
+  for (let i = 0; i < 16; i += 1) {
+    out[1 + i] = parseInt(sidHex.slice(i * 2, i * 2 + 2), 16);
+  }
+  const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
+  view.setUint32(17, seq, false);
+  out.set(body, REALTIME_HEADER_BYTES);
+  return out;
+}
+
+let cachedPresenceXdc: Buffer | null = null;
+
+export function getPresenceXdcBuffer(): Buffer {
+  if (cachedPresenceXdc) return cachedPresenceXdc;
+  const xdcPath = fileURLToPath(
+    new URL("../vendor/presence/presence-v1.presence.xdc", import.meta.url),
+  );
+  cachedPresenceXdc = readFileSync(xdcPath);
+  return cachedPresenceXdc;
+}
+
+interface ZipEntryInfo {
+  readonly name: string;
+  readonly compressionMethod: number;
+  readonly compressedSize: number;
+  readonly uncompressedSize: number;
+  readonly localHeaderOffset: number;
+}
+
+function readZipCentralDirectory(buf: Buffer): ZipEntryInfo[] | null {
+  const minEocd = 22;
+  if (buf.length < minEocd) return null;
+  let eocdOffset = -1;
+  const searchStart = Math.max(0, buf.length - 65_557);
+  for (let i = buf.length - minEocd; i >= searchStart; i -= 1) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset === -1) return null;
+
+  const entryCount = buf.readUInt16LE(eocdOffset + 10);
+  const cdSize = buf.readUInt32LE(eocdOffset + 12);
+  const cdOffset = buf.readUInt32LE(eocdOffset + 16);
+  if (cdOffset + cdSize > eocdOffset) return null;
+
+  const entries: ZipEntryInfo[] = [];
+  let cursor = cdOffset;
+  for (let i = 0; i < entryCount; i += 1) {
+    if (cursor + 46 > cdOffset + cdSize || buf.readUInt32LE(cursor) !== 0x02014b50) {
+      return null;
+    }
+    const compressionMethod = buf.readUInt16LE(cursor + 10);
+    const compressedSize = buf.readUInt32LE(cursor + 20);
+    const uncompressedSize = buf.readUInt32LE(cursor + 24);
+    const nameLen = buf.readUInt16LE(cursor + 28);
+    const extraLen = buf.readUInt16LE(cursor + 30);
+    const commentLen = buf.readUInt16LE(cursor + 32);
+    const localHeaderOffset = buf.readUInt32LE(cursor + 42);
+    const name = buf.subarray(cursor + 46, cursor + 46 + nameLen).toString("utf8");
+    entries.push({
+      name,
+      compressionMethod,
+      compressedSize,
+      uncompressedSize,
+      localHeaderOffset,
+    });
+    cursor += 46 + nameLen + extraLen + commentLen;
+  }
+  return entries;
+}
+
+function extractZipEntry(buf: Buffer, entry: ZipEntryInfo, maxBytes: number): Buffer | null {
+  if (entry.uncompressedSize > maxBytes) return null;
+  const offset = entry.localHeaderOffset;
+  if (offset + 30 > buf.length || buf.readUInt32LE(offset) !== 0x04034b50) return null;
+  const nameLen = buf.readUInt16LE(offset + 26);
+  const extraLen = buf.readUInt16LE(offset + 28);
+  const dataStart = offset + 30 + nameLen + extraLen;
+  const dataEnd = dataStart + entry.compressedSize;
+  if (dataEnd > buf.length) return null;
+  const slice = buf.subarray(dataStart, dataEnd);
+  if (entry.compressionMethod === 0) {
+    return entry.compressedSize === entry.uncompressedSize ? slice : null;
+  }
+  if (entry.compressionMethod === 8) {
+    try {
+      const out = inflateRawSync(slice, { maxOutputLength: maxBytes });
+      return out.length === entry.uncompressedSize ? out : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function hasValidPosterSignature(data: Buffer, filename: string): boolean {
+  if (filename.endsWith(".png")) {
+    return (
+      data.length >= 24 &&
+      data[0] === 0x89 &&
+      data[1] === 0x50 &&
+      data[2] === 0x4e &&
+      data[3] === 0x47 &&
+      data[4] === 0x0d &&
+      data[5] === 0x0a &&
+      data[6] === 0x1a &&
+      data[7] === 0x0a
+    );
+  }
+  if (filename.endsWith(".webp")) {
+    return (
+      data.length >= 16 &&
+      data.subarray(0, 4).toString("ascii") === "RIFF" &&
+      data.subarray(8, 12).toString("ascii") === "WEBP"
+    );
+  }
+  return false;
+}
+
+function hasValidStatePayload(data: Buffer, filename: string): boolean {
+  if (filename.endsWith(".tgs")) {
+    return data.length > 18 && data[0] === 0x1f && data[1] === 0x8b && data[2] === 0x08;
+  }
+  if (filename.endsWith(".json")) {
+    try {
+      const parsed = JSON.parse(data.toString("utf8")) as Record<string, unknown>;
+      return Boolean(parsed && typeof parsed === "object" && !Array.isArray(parsed) && Array.isArray(parsed.layers));
+    } catch {
+      return false;
+    }
+  }
+  if (filename.endsWith(".webp") || filename.endsWith(".png")) {
+    return hasValidPosterSignature(data, filename);
+  }
+  return false;
+}
+
+function isSafeFilename(name: unknown, extensions: string[]): name is string {
+  if (typeof name !== "string" || !SAFE_FILENAME_RE.test(name)) return false;
+  if (name.includes("..") || name.startsWith(".")) return false;
+  return extensions.some((ext) => name.endsWith(ext));
+}
+
+export interface ValidatedBotAvatarPack {
+  readonly filePath: string;
+  readonly filename: string;
+  readonly rev: number;
+  readonly stateCount: number;
+  readonly posterFilename: string;
+  readonly posterBytes: Buffer;
+}
+
+export function validateBotAvatarXdcFile(
+  filePath: string,
+): { ok: true; pack: ValidatedBotAvatarPack } | { ok: false; error: string } {
+  if (!filePath || !existsSync(filePath)) {
+    return { ok: false, error: `Avatar pack not found: ${filePath}` };
+  }
+  const st = statSync(filePath);
+  if (!st.isFile() || st.size > MAX_AVATAR_ARCHIVE_BYTES) {
+    return { ok: false, error: "Avatar pack must be a file <= 1 MB" };
+  }
+  const buf = readFileSync(filePath);
+  const entries = readZipCentralDirectory(buf);
+  if (!entries) return { ok: false, error: "Avatar pack is not a valid ZIP archive" };
+
+  let totalUncompressed = 0;
+  const byName = new Map<string, ZipEntryInfo>();
+  for (const e of entries) {
+    if (e.name.includes("..") || e.name.startsWith("/") || e.name.includes("\\")) {
+      return { ok: false, error: `Unsafe zip entry path: ${e.name}` };
+    }
+    if (byName.has(e.name)) {
+      return { ok: false, error: `Duplicate zip entry: ${e.name}` };
+    }
+    totalUncompressed += e.uncompressedSize;
+    if (totalUncompressed > MAX_AVATAR_ARCHIVE_BYTES) {
+      return { ok: false, error: "Avatar pack uncompressed size exceeds 1 MB" };
+    }
+    byName.set(e.name, e);
+  }
+
+  if (!byName.has("manifest.toml") || !byName.has("index.html")) {
+    return { ok: false, error: "Avatar pack must include manifest.toml and index.html" };
+  }
+
+  const nativeEntry = byName.get("native.json");
+  if (!nativeEntry || nativeEntry.uncompressedSize > 1024) {
+    return { ok: false, error: "Missing or oversized native.json" };
+  }
+  const nativeRaw = extractZipEntry(buf, nativeEntry, 1024);
+  if (!nativeRaw) return { ok: false, error: "Unable to read native.json" };
+  let nativeJson: Record<string, unknown>;
+  try {
+    nativeJson = JSON.parse(nativeRaw.toString("utf8")) as Record<string, unknown>;
+  } catch {
+    return { ok: false, error: "Invalid native.json" };
+  }
+  if (nativeJson.schema !== 1 || nativeJson.type !== "bot-avatar" || nativeJson.version !== 1) {
+    return { ok: false, error: "native.json must declare schema 1, type 'bot-avatar', version 1" };
+  }
+
+  const avatarEntry = byName.get("avatar.json");
+  if (!avatarEntry || avatarEntry.uncompressedSize > MAX_AVATAR_JSON_BYTES) {
+    return { ok: false, error: "Missing or oversized avatar.json" };
+  }
+  const avatarRaw = extractZipEntry(buf, avatarEntry, MAX_AVATAR_JSON_BYTES);
+  if (!avatarRaw) return { ok: false, error: "Unable to read avatar.json" };
+  let avatarJson: Record<string, unknown>;
+  try {
+    avatarJson = JSON.parse(avatarRaw.toString("utf8")) as Record<string, unknown>;
+  } catch {
+    return { ok: false, error: "Invalid avatar.json" };
+  }
+
+  if (avatarJson.v !== 1 || typeof avatarJson.rev !== "number" || !Number.isInteger(avatarJson.rev) || avatarJson.rev < 1) {
+    return { ok: false, error: "avatar.json requires v: 1 and integer rev >= 1" };
+  }
+  if (!isSafeFilename(avatarJson.poster, [".png", ".webp"])) {
+    return { ok: false, error: "avatar.json poster must be a .png or .webp filename" };
+  }
+  const posterEntry = byName.get(avatarJson.poster);
+  if (!posterEntry || posterEntry.uncompressedSize <= 0 || posterEntry.uncompressedSize > MAX_AVATAR_POSTER_BYTES) {
+    return { ok: false, error: "Missing or oversized poster in avatar pack" };
+  }
+  const posterData = extractZipEntry(buf, posterEntry, MAX_AVATAR_POSTER_BYTES);
+  if (!posterData || !hasValidPosterSignature(posterData, avatarJson.poster)) {
+    return { ok: false, error: "Invalid poster image bytes in avatar pack" };
+  }
+
+  const states = avatarJson.states;
+  if (!states || typeof states !== "object" || Array.isArray(states)) {
+    return { ok: false, error: "avatar.json requires a states object" };
+  }
+  const stateEntries = Object.entries(states as Record<string, unknown>);
+  if (stateEntries.length < 1 || stateEntries.length > MAX_AVATAR_STATES) {
+    return { ok: false, error: "avatar.json states must have 1..8 entries" };
+  }
+  for (const [key, val] of stateEntries) {
+    if (!ALLOWED_AVATAR_STATES.has(key)) {
+      return { ok: false, error: `Unsupported avatar state: ${key}` };
+    }
+    if (!val || typeof val !== "object" || Array.isArray(val)) {
+      return { ok: false, error: `Invalid state entry for ${key}` };
+    }
+    const rec = val as Record<string, unknown>;
+    if (!isSafeFilename(rec.file, [".tgs", ".json", ".webp", ".png"]) || typeof rec.loop !== "boolean") {
+      return { ok: false, error: `Invalid file or loop for state ${key}` };
+    }
+    const stateFile = byName.get(rec.file);
+    if (!stateFile || stateFile.uncompressedSize <= 0 || stateFile.uncompressedSize > MAX_AVATAR_LOTTIE_BYTES) {
+      return { ok: false, error: `Missing or oversized state file ${rec.file}` };
+    }
+    const stateData = extractZipEntry(buf, stateFile, MAX_AVATAR_LOTTIE_BYTES);
+    if (!stateData || !hasValidStatePayload(stateData, rec.file)) {
+      return { ok: false, error: `Invalid state file contents: ${rec.file}` };
+    }
+  }
+
+  const base = basename(filePath);
+  const filename = base.endsWith(".avatar.xdc") ? base : `${base.replace(/\.xdc$/i, "")}.avatar.xdc`;
+  return {
+    ok: true,
+    pack: {
+      filePath,
+      filename,
+      rev: avatarJson.rev,
+      stateCount: stateEntries.length,
+      posterFilename: avatarJson.poster,
+      posterBytes: posterData,
+    },
+  };
+}

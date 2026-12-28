@@ -6,16 +6,23 @@ import {
   getAskXdcBuffer,
   type AskSnapshot,
 } from "./ask.ts";
+import { getPresenceXdcBuffer } from "./presence.ts";
 import type { OwnerBinding } from "./store.ts";
 
 export interface BridgeTransport {
   sendText(chatId: number, text: string): Promise<number>;
   sendAskCard(chatId: number, cardId: string, openSnapshot: AskSnapshot): Promise<number>;
   sendAskUpdate(chatId: number, msgId: number, snapshot: AskSnapshot, isOpening: boolean): Promise<void>;
+  sendPresenceChannelCard(chatId: number): Promise<number>;
+  sendBotAvatarPack(chatId: number, filePath: string, filename: string): Promise<number>;
+  setSelfAvatar?(imagePath: string): Promise<void>;
+  advertiseRealtime(msgId: number): Promise<void>;
+  sendRealtimeData(msgId: number, data: Uint8Array): Promise<void>;
   fetchWebxdcUpdates(msgId: number): Promise<Array<{ serial: number; payload: unknown }>>;
   startAndSync(
     onCardUpdate: (msgId: number) => Promise<void>,
     syncWaitMs: number,
+    onRealtimeAdvertisement?: (msgId: number) => void,
   ): Promise<void>;
   close(): Promise<void>;
 }
@@ -125,11 +132,17 @@ export class DeltaChatBridge implements BridgeTransport {
   async startAndSync(
     onCardUpdate: (msgId: number) => Promise<void>,
     syncWaitMs: number,
+    onRealtimeAdvertisement?: (msgId: number) => void,
   ): Promise<void> {
     const events = this.#dc.getContextEvents(this.#accountId);
     events.on("WebxdcStatusUpdate", (ev) => {
       void onCardUpdate(ev.msgId);
     });
+    if (onRealtimeAdvertisement) {
+      events.on("WebxdcRealtimeAdvertisementReceived", (ev) => {
+        onRealtimeAdvertisement(ev.msgId);
+      });
+    }
 
     await this.#dc.rpc.startIo(this.#accountId);
 
@@ -186,6 +199,48 @@ export class DeltaChatBridge implements BridgeTransport {
       JSON.stringify(envelope),
       envelope.summary,
     );
+  }
+
+  async sendPresenceChannelCard(chatId: number): Promise<number> {
+    const xdcPath = join(this.#xdcDir, "channel.presence.xdc");
+    writeFileSync(xdcPath, getPresenceXdcBuffer());
+    return this.#dc.rpc.sendMsg(this.#accountId, chatId, {
+      text: null,
+      html: null,
+      viewtype: null,
+      file: xdcPath,
+      filename: "channel.presence.xdc",
+      location: null,
+      overrideSenderName: null,
+      quotedMessageId: null,
+      quotedText: null,
+    });
+  }
+
+  async sendBotAvatarPack(chatId: number, filePath: string, filename: string): Promise<number> {
+    return this.#dc.rpc.sendMsg(this.#accountId, chatId, {
+      text: null,
+      html: null,
+      viewtype: null,
+      file: filePath,
+      filename,
+      location: null,
+      overrideSenderName: null,
+      quotedMessageId: null,
+      quotedText: null,
+    });
+  }
+
+  async setSelfAvatar(imagePath: string): Promise<void> {
+    await this.#dc.rpc.setConfig(this.#accountId, "selfavatar", imagePath);
+  }
+
+  async advertiseRealtime(msgId: number): Promise<void> {
+    await this.#dc.rpc.sendWebxdcRealtimeAdvertisement(this.#accountId, msgId);
+  }
+
+  async sendRealtimeData(msgId: number, data: Uint8Array): Promise<void> {
+    await this.#dc.rpc.sendWebxdcRealtimeData(this.#accountId, msgId, Array.from(data));
   }
 
   async fetchWebxdcUpdates(msgId: number): Promise<Array<{ serial: number; payload: unknown }>> {

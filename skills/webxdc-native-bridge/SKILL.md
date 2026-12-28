@@ -67,3 +67,14 @@ cancel an open card:
 ```bash
 webxdc-native-bridge cancel --card c_7f34...
 ```
+
+send ephemeral live activity (`presence` v1 over `webxdc_realtime`; status frames are ephemeral after a one-time tiny anchor message):
+```bash
+webxdc-native-bridge presence --kind thinking --label "Checking tests..." --ttl 8000
+webxdc-native-bridge presence --kind idle
+```
+
+upload a custom animated avatar pack (`bot-avatar` v1):
+```bash
+webxdc-native-bridge avatar --file /path/to/bot.avatar.xdc
+```

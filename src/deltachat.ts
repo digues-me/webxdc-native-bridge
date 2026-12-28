@@ -6,6 +6,11 @@ import {
   getAskXdcBuffer,
   type AskSnapshot,
 } from "./ask.ts";
+import {
+  buildBotConfigEnvelope,
+  getBotConfigXdcBuffer,
+  type BotConfigSnapshot,
+} from "./bot-config.ts";
 import { getPresenceXdcBuffer } from "./presence.ts";
 import type { OwnerBinding } from "./store.ts";
 
@@ -13,16 +18,19 @@ export interface BridgeTransport {
   sendText(chatId: number, text: string): Promise<number>;
   sendAskCard(chatId: number, cardId: string, openSnapshot: AskSnapshot): Promise<number>;
   sendAskUpdate(chatId: number, msgId: number, snapshot: AskSnapshot, isOpening: boolean): Promise<void>;
+  sendBotConfigCard?(chatId: number, snapshot: BotConfigSnapshot): Promise<number>;
+  sendBotConfigUpdate?(chatId: number, msgId: number, snapshot: BotConfigSnapshot, isOpening: boolean): Promise<void>;
   sendPresenceChannelCard(chatId: number): Promise<number>;
   sendBotAvatarPack(chatId: number, filePath: string, filename: string): Promise<number>;
   setSelfAvatar?(imagePath: string): Promise<void>;
   advertiseRealtime(msgId: number): Promise<void>;
   sendRealtimeData(msgId: number, data: Uint8Array): Promise<void>;
-  fetchWebxdcUpdates(msgId: number): Promise<Array<{ serial: number; payload: unknown }>>;
+  fetchWebxdcUpdates(msgId: number, lastKnownSerial?: number): Promise<Array<{ serial: number; payload: unknown }>>;
   startAndSync(
     onCardUpdate: (msgId: number) => Promise<void>,
     syncWaitMs: number,
     onRealtimeAdvertisement?: (msgId: number) => void,
+    onIncomingText?: (chatId: number, text: string) => Promise<void>,
   ): Promise<void>;
   close(): Promise<void>;
 }
@@ -133,6 +141,7 @@ export class DeltaChatBridge implements BridgeTransport {
     onCardUpdate: (msgId: number) => Promise<void>,
     syncWaitMs: number,
     onRealtimeAdvertisement?: (msgId: number) => void,
+    onIncomingText?: (chatId: number, text: string) => Promise<void>,
   ): Promise<void> {
     const events = this.#dc.getContextEvents(this.#accountId);
     events.on("WebxdcStatusUpdate", (ev) => {
@@ -141,6 +150,21 @@ export class DeltaChatBridge implements BridgeTransport {
     if (onRealtimeAdvertisement) {
       events.on("WebxdcRealtimeAdvertisementReceived", (ev) => {
         onRealtimeAdvertisement(ev.msgId);
+      });
+    }
+    if (onIncomingText) {
+      events.on("IncomingMsg", (ev) => {
+        void (async () => {
+          try {
+            const msg = await this.#dc.rpc.getMessage(this.#accountId, ev.msgId);
+            if (msg.isInfo || msg.fromId === 1) return;
+            const text = (msg.text ?? "").trim();
+            if (!text) return;
+            await onIncomingText(msg.chatId, text);
+          } catch {
+            // Ignore transient RPC read errors on incoming messages.
+          }
+        })();
       });
     }
 
@@ -168,7 +192,7 @@ export class DeltaChatBridge implements BridgeTransport {
 
   async sendAskCard(chatId: number, cardId: string, openSnapshot: AskSnapshot): Promise<number> {
     const safeId = cardId.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 48);
-    const xdcPath = join(this.#xdcDir, `${safeId}.ask.xdc`);
+    const xdcPath = join(this.#xdcDir, "ask-v1.ask.xdc");
     writeFileSync(xdcPath, getAskXdcBuffer());
 
     const msgId = await this.#dc.rpc.sendMsg(this.#accountId, chatId, {
@@ -193,6 +217,39 @@ export class DeltaChatBridge implements BridgeTransport {
     isOpening: boolean,
   ): Promise<void> {
     const envelope = buildStatusUpdateEnvelope(snapshot, { isOpening });
+    await this.#dc.rpc.sendWebxdcStatusUpdate(
+      this.#accountId,
+      msgId,
+      JSON.stringify(envelope),
+      envelope.summary,
+    );
+  }
+
+  async sendBotConfigCard(chatId: number, snapshot: BotConfigSnapshot): Promise<number> {
+    const xdcPath = join(this.#xdcDir, "settings.config.xdc");
+    writeFileSync(xdcPath, getBotConfigXdcBuffer());
+    const msgId = await this.#dc.rpc.sendMsg(this.#accountId, chatId, {
+      text: null,
+      html: null,
+      viewtype: null,
+      file: xdcPath,
+      filename: "settings.config.xdc",
+      location: null,
+      overrideSenderName: null,
+      quotedMessageId: null,
+      quotedText: null,
+    });
+    await this.sendBotConfigUpdate(chatId, msgId, snapshot, true);
+    return msgId;
+  }
+
+  async sendBotConfigUpdate(
+    _chatId: number,
+    msgId: number,
+    snapshot: BotConfigSnapshot,
+    isOpening: boolean,
+  ): Promise<void> {
+    const envelope = buildBotConfigEnvelope(snapshot, { isOpening, silent: true });
     await this.#dc.rpc.sendWebxdcStatusUpdate(
       this.#accountId,
       msgId,
@@ -243,8 +300,11 @@ export class DeltaChatBridge implements BridgeTransport {
     await this.#dc.rpc.sendWebxdcRealtimeData(this.#accountId, msgId, Array.from(data));
   }
 
-  async fetchWebxdcUpdates(msgId: number): Promise<Array<{ serial: number; payload: unknown }>> {
-    const raw = await this.#dc.rpc.getWebxdcStatusUpdates(this.#accountId, msgId, 0);
+  async fetchWebxdcUpdates(
+    msgId: number,
+    lastKnownSerial = 0,
+  ): Promise<Array<{ serial: number; payload: unknown }>> {
+    const raw = await this.#dc.rpc.getWebxdcStatusUpdates(this.#accountId, msgId, lastKnownSerial);
     const parsed = JSON.parse(raw) as Array<{ serial: number; payload: unknown }>;
     return Array.isArray(parsed) ? parsed : [];
   }

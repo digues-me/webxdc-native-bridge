@@ -2,8 +2,9 @@
 name: webxdc-native-bridge
 description: >-
   Talk to the paired human owner over encrypted 1:1 Delta Chat using
-  webxdc-native cards (single questions, 2-4 question batches, and approvals)
-  through the local webxdc-native-bridge CLI
+  webxdc-native v1 primitives (ask cards, approvals with Always allow, live
+  presence, bot-avatar packs, silent bot-config cards, and /sync anchor
+  recovery) through the local webxdc-native-bridge CLI
 ---
 
 # webxdc-native-bridge
@@ -77,4 +78,21 @@ webxdc-native-bridge presence --kind idle
 upload a custom animated avatar pack (`bot-avatar` v1):
 ```bash
 webxdc-native-bridge avatar --file /path/to/bot.avatar.xdc
+```
+
+publish or update a silent `bot-config` v1 card (bridge-owned `Always allow` permissions, bridge settings, and `/sync` command are merged automatically unless `--replace-all` is passed):
+```bash
+webxdc-native-bridge config publish --json '{
+  "title": "Agent Settings",
+  "documents": [{"id": "soul", "name": "SOUL.md", "rev": "r1", "editable": true, "content": "Be concise."}],
+  "commands": [{"name": "status", "description": "Show current task status"}]
+}'
+webxdc-native-bridge config wait --wait 60
+```
+
+inspect or revoke `Always allow` permissions, or re-sync anchors (`/sync`):
+```bash
+webxdc-native-bridge approvals list
+webxdc-native-bridge approvals revoke --target "Bash: git status"
+webxdc-native-bridge sync
 ```

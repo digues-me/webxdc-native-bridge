@@ -2,6 +2,7 @@ import { chmodSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { AskSnapshot, TerminalOutcome } from "./ask.ts";
+import type { BotConfigAction, BotConfigSnapshot, BotConfigSnapshotInput } from "./bot-config.ts";
 
 export type CardStatus = "pending" | "answered" | "cancelled" | "expired";
 
@@ -10,6 +11,37 @@ export interface OwnerBinding {
   readonly contactId: number;
   readonly chatId: number;
   readonly displayName: string;
+}
+
+export interface BridgeSettings {
+  readonly alwaysAllowEnabled: boolean;
+  readonly presenceEnabled: boolean;
+}
+
+export const DEFAULT_BRIDGE_SETTINGS: BridgeSettings = {
+  alwaysAllowEnabled: true,
+  presenceEnabled: true,
+};
+
+export interface StoredBotConfigState {
+  readonly accountId: number;
+  readonly contactId: number;
+  readonly chatId: number;
+  readonly msgId: number;
+  readonly snapshot: BotConfigSnapshot;
+  readonly lastSerial: number;
+  readonly actedSeq: number;
+  readonly externalInput: BotConfigSnapshotInput | null;
+  readonly replaceAll: boolean;
+}
+
+export interface StoredConfigActionRow {
+  readonly actionId: string;
+  readonly msgId: number;
+  readonly seq: number;
+  readonly action: BotConfigAction;
+  readonly status: "pending" | "handled";
+  readonly createdAt: number;
 }
 
 export interface StoredCardRow {
@@ -22,6 +54,8 @@ export interface StoredCardRow {
   readonly status: CardStatus;
   readonly outcome: TerminalOutcome | null;
   readonly echoSent: boolean;
+  readonly approvalKey: string | null;
+  readonly approvalLabel: string | null;
   readonly expiresAt: number;
   readonly createdAt: number;
   readonly updatedAt: number;
@@ -37,6 +71,8 @@ type RawCardRow = {
   status: CardStatus;
   outcome_json: string | null;
   echo_sent: number;
+  approval_key: string | null;
+  approval_label: string | null;
   expires_at: number;
   created_at: number;
   updated_at: number;
@@ -71,6 +107,8 @@ export class CardStore {
         status TEXT NOT NULL,
         outcome_json TEXT,
         echo_sent INTEGER NOT NULL DEFAULT 0,
+        approval_key TEXT,
+        approval_label TEXT,
         expires_at INTEGER NOT NULL,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
@@ -78,7 +116,30 @@ export class CardStore {
 
       CREATE INDEX IF NOT EXISTS idx_cards_status ON cards(status);
       CREATE INDEX IF NOT EXISTS idx_cards_echo ON cards(echo_sent, status);
+
+      CREATE TABLE IF NOT EXISTS config_actions (
+        action_id TEXT PRIMARY KEY,
+        msg_id INTEGER NOT NULL,
+        seq INTEGER NOT NULL,
+        action_json TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_config_actions_status ON config_actions(status, created_at);
     `);
+    this.#migrateCardsColumns();
+  }
+
+  #migrateCardsColumns(): void {
+    const cols = this.#db.prepare("PRAGMA table_info(cards)").all() as Array<{ name: string }>;
+    const names = new Set(cols.map((c) => c.name));
+    if (!names.has("approval_key")) {
+      this.#db.exec("ALTER TABLE cards ADD COLUMN approval_key TEXT;");
+    }
+    if (!names.has("approval_label")) {
+      this.#db.exec("ALTER TABLE cards ADD COLUMN approval_label TEXT;");
+    }
   }
 
   close(): void {
@@ -103,11 +164,13 @@ export class CardStore {
     this.#db
       .prepare("INSERT OR REPLACE INTO meta(key, value) VALUES('owner', ?)")
       .run(JSON.stringify(owner));
-    // Re-pairing invalidates any previous owner's realtime anchor so presence never leaks across owners.
+    // Re-pairing invalidates any previous owner's realtime anchor and bot-config card so state never leaks across owners.
     this.#db.prepare("DELETE FROM meta WHERE key = 'realtime_anchor'").run();
     this.#db.prepare("DELETE FROM meta WHERE key = 'realtime_anchor_msg_id'").run();
+    this.#db.prepare("DELETE FROM meta WHERE key = 'bot_config_state'").run();
     if (ownerChanged) {
       const now = Date.now();
+      this.#db.prepare("DELETE FROM config_actions").run();
       this.#db
         .prepare(
           `UPDATE cards
@@ -165,6 +228,142 @@ export class CardStore {
       );
   }
 
+  clearRealtimeAnchor(): void {
+    this.#db.prepare("DELETE FROM meta WHERE key = 'realtime_anchor'").run();
+  }
+
+  getBridgeSettings(): BridgeSettings {
+    const row = this.#db
+      .prepare("SELECT value FROM meta WHERE key = 'bridge_settings'")
+      .get() as { value: string } | undefined;
+    if (!row) return { ...DEFAULT_BRIDGE_SETTINGS };
+    try {
+      const parsed = JSON.parse(row.value) as Partial<BridgeSettings>;
+      return {
+        alwaysAllowEnabled:
+          typeof parsed.alwaysAllowEnabled === "boolean"
+            ? parsed.alwaysAllowEnabled
+            : DEFAULT_BRIDGE_SETTINGS.alwaysAllowEnabled,
+        presenceEnabled:
+          typeof parsed.presenceEnabled === "boolean"
+            ? parsed.presenceEnabled
+            : DEFAULT_BRIDGE_SETTINGS.presenceEnabled,
+      };
+    } catch {
+      return { ...DEFAULT_BRIDGE_SETTINGS };
+    }
+  }
+
+  setBridgeSettings(settings: BridgeSettings): void {
+    this.#db
+      .prepare("INSERT OR REPLACE INTO meta(key, value) VALUES('bridge_settings', ?)")
+      .run(JSON.stringify(settings));
+  }
+
+  getBotConfigState(owner: OwnerBinding): StoredBotConfigState | null {
+    const row = this.#db
+      .prepare("SELECT value FROM meta WHERE key = 'bot_config_state'")
+      .get() as { value: string } | undefined;
+    if (!row) return null;
+    try {
+      const parsed = JSON.parse(row.value) as StoredBotConfigState;
+      if (
+        parsed.accountId === owner.accountId &&
+        parsed.contactId === owner.contactId &&
+        parsed.chatId === owner.chatId &&
+        typeof parsed.msgId === "number" &&
+        Number.isInteger(parsed.msgId) &&
+        parsed.msgId > 0 &&
+        parsed.snapshot
+      ) {
+        return {
+          ...parsed,
+          actedSeq: typeof parsed.actedSeq === "number" && Number.isInteger(parsed.actedSeq) ? parsed.actedSeq : 0,
+        };
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  setBotConfigState(state: StoredBotConfigState): void {
+    this.#db
+      .prepare("INSERT OR REPLACE INTO meta(key, value) VALUES('bot_config_state', ?)")
+      .run(JSON.stringify(state));
+  }
+
+  clearBotConfigState(): void {
+    this.#db.prepare("DELETE FROM meta WHERE key = 'bot_config_state'").run();
+  }
+
+  enqueueConfigAction(params: {
+    actionId: string;
+    msgId: number;
+    seq: number;
+    action: BotConfigAction;
+    now: number;
+  }): { row: StoredConfigActionRow; inserted: boolean } {
+    const res = this.#db
+      .prepare(
+        `INSERT OR IGNORE INTO config_actions(action_id, msg_id, seq, action_json, status, created_at)
+         VALUES (?, ?, ?, ?, 'pending', ?)`,
+      )
+      .run(params.actionId, params.msgId, params.seq, JSON.stringify(params.action), params.now);
+    return {
+      inserted: Number(res.changes) > 0,
+      row: {
+        actionId: params.actionId,
+        msgId: params.msgId,
+        seq: params.seq,
+        action: params.action,
+        status: "pending",
+        createdAt: params.now,
+      },
+    };
+  }
+
+  getNextPendingConfigAction(): StoredConfigActionRow | null {
+    const row = this.#db
+      .prepare("SELECT * FROM config_actions WHERE status = 'pending' ORDER BY created_at ASC LIMIT 1")
+      .get() as
+      | {
+          action_id: string;
+          msg_id: number;
+          seq: number;
+          action_json: string;
+          status: "pending" | "handled";
+          created_at: number;
+        }
+      | undefined;
+    if (!row) return null;
+    return {
+      actionId: row.action_id,
+      msgId: row.msg_id,
+      seq: row.seq,
+      action: JSON.parse(row.action_json) as BotConfigAction,
+      status: row.status,
+      createdAt: row.created_at,
+    };
+  }
+
+  countPendingConfigActions(): number {
+    const row = this.#db
+      .prepare("SELECT COUNT(*) as cnt FROM config_actions WHERE status = 'pending'")
+      .get() as { cnt: number };
+    return Number(row.cnt);
+  }
+
+  markConfigActionsHandledUpTo(msgId: number, seq: number): void {
+    this.#db
+      .prepare("UPDATE config_actions SET status = 'handled' WHERE msg_id = ? AND seq <= ? AND status = 'pending'")
+      .run(msgId, seq);
+  }
+
+  clearPendingConfigActions(): void {
+    this.#db.prepare("UPDATE config_actions SET status = 'handled' WHERE status = 'pending'").run();
+  }
+
   findByIdempotencyKey(key: string): StoredCardRow | null {
     const row = this.#db
       .prepare("SELECT * FROM cards WHERE idempotency_key = ?")
@@ -210,6 +409,8 @@ export class CardStore {
     kind: "question" | "approval";
     chatId: number;
     openSnapshot: AskSnapshot;
+    approvalKey?: string | null;
+    approvalLabel?: string | null;
     expiresAt: number;
     now: number;
   }): StoredCardRow {
@@ -218,8 +419,8 @@ export class CardStore {
         `INSERT INTO cards(
           card_id, idempotency_key, kind, chat_id, msg_id,
           open_snapshot_json, status, outcome_json, echo_sent,
-          expires_at, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, NULL, ?, 'pending', NULL, 0, ?, ?, ?)`,
+          approval_key, approval_label, expires_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, NULL, ?, 'pending', NULL, 0, ?, ?, ?, ?, ?)`,
       )
       .run(
         params.cardId,
@@ -227,6 +428,8 @@ export class CardStore {
         params.kind,
         params.chatId,
         JSON.stringify(params.openSnapshot),
+        params.approvalKey ?? null,
+        params.approvalLabel ?? null,
         params.expiresAt,
         params.now,
         params.now,
@@ -297,6 +500,8 @@ export class CardStore {
       status: row.status,
       outcome: row.outcome_json ? (JSON.parse(row.outcome_json) as TerminalOutcome) : null,
       echoSent: row.echo_sent === 1,
+      approvalKey: row.approval_key ?? null,
+      approvalLabel: row.approval_label ?? null,
       expiresAt: row.expires_at,
       createdAt: row.created_at,
       updatedAt: row.updated_at,

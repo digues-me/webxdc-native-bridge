@@ -205,6 +205,14 @@ function renderBatch(snapshot, pendingAction) {
     return;
   }
 
+  if (pendingAction?.action === "dismiss") {
+    const status = document.createElement("p");
+    status.className = "status";
+    status.textContent = "Dismissing…";
+    app.appendChild(status);
+    return;
+  }
+
   if (snapshot.state !== "open") {
     const status = document.createElement("p");
     status.className = "status";
@@ -278,9 +286,12 @@ function renderBatch(snapshot, pendingAction) {
     const input = document.createElement("input");
     input.type = "text";
     input.placeholder = "Additional notes…";
-    input.maxLength = MAX_BATCH_TEXT_CODE_POINTS;
     input.value = d.text;
     input.addEventListener("input", () => {
+      const cps = Array.from(input.value);
+      if (cps.length > MAX_BATCH_TEXT_CODE_POINTS) {
+        input.value = cps.slice(0, MAX_BATCH_TEXT_CODE_POINTS).join("");
+      }
       d.text = input.value;
       updatePagerAction();
     });
@@ -449,9 +460,12 @@ function render() {
     const input = document.createElement("input");
     input.type = "text";
     input.placeholder = "Write an answer…";
-    input.maxLength = 500;
     input.value = singleFreeText;
     input.addEventListener("input", () => {
+      const cps = Array.from(input.value);
+      if (cps.length > 500) {
+        input.value = cps.slice(0, 500).join("");
+      }
       singleFreeText = input.value;
     });
     const send = document.createElement("button");

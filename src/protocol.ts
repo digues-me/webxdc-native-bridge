@@ -4,13 +4,26 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AskBatchAnswer, AskOptionInput, BatchQuestionItemInput } from "./ask.ts";
+import type {
+  BotConfigAction,
+  BotConfigCommand,
+  BotConfigDocument,
+  BotConfigPermission,
+  BotConfigRoutine,
+  BotConfigRoutineDetail,
+  BotConfigSetting,
+  BotConfigSnapshot,
+} from "./bot-config.ts";
+import type { AlwaysAllowEntry } from "./approvals.ts";
 import type { PresenceKind } from "./presence.ts";
-import type { CardStatus } from "./store.ts";
+import type { BridgeSettings, CardStatus } from "./store.ts";
 
 export interface DaemonPaths {
   readonly dataDir: string;
   readonly socketPath: string;
   readonly sqlitePath: string;
+  readonly approvalsPath: string;
+  readonly cachedAvatarPackPath: string;
   readonly accountsDir: string;
   readonly tempDir: string;
 }
@@ -25,6 +38,8 @@ export function resolveDaemonPaths(customDataDir?: string): DaemonPaths {
     dataDir,
     socketPath: join(dataDir, "daemon.sock"),
     sqlitePath: join(dataDir, "state.sqlite"),
+    approvalsPath: join(dataDir, "approvals.json"),
+    cachedAvatarPackPath: join(dataDir, "bot-avatar.avatar.xdc"),
     accountsDir: join(dataDir, "accounts"),
     tempDir: join(dataDir, "tmp"),
   };
@@ -49,6 +64,21 @@ export interface AskParams {
 }
 
 export interface ApproveParams {
+  title: string;
+  origin?: string;
+  prompt: string;
+  details: string;
+  approveLabel?: string;
+  denyLabel?: string;
+  waitSeconds?: number;
+  ttlSeconds?: number;
+  idempotencyKey?: string;
+}
+
+export interface HookApproveParams {
+  toolName: string;
+  toolInput: unknown;
+  cwd?: string;
   title: string;
   origin?: string;
   prompt: string;
@@ -95,11 +125,67 @@ export interface AvatarResult {
   selfAvatarSynced?: boolean;
 }
 
+export interface ConfigPublishParams {
+  title?: string;
+  notice?: string;
+  documents?: BotConfigDocument[];
+  routines?: BotConfigRoutine[];
+  routineDetail?: BotConfigRoutineDetail;
+  permissions?: BotConfigPermission[];
+  settings?: BotConfigSetting[];
+  commands?: BotConfigCommand[];
+  newCard?: boolean;
+  replaceAll?: boolean;
+}
+
+export interface ConfigWaitParams {
+  waitSeconds?: number;
+}
+
+export interface ConfigStateResult {
+  msgId: number | null;
+  snapshot: BotConfigSnapshot | null;
+  pendingActions: number;
+  bridgeSettings: BridgeSettings;
+}
+
+export interface ConfigWaitResult {
+  status: "action" | "pending";
+  actionId?: string;
+  msgId?: number;
+  seq?: number;
+  action?: BotConfigAction;
+}
+
+export interface ApprovalsListResult {
+  entries: AlwaysAllowEntry[];
+}
+
+export interface ApprovalsRevokeParams {
+  target: string;
+}
+
+export interface ApprovalsRevokeResult {
+  revoked: boolean;
+  reason?: "not_found" | "ambiguous";
+  entry?: AlwaysAllowEntry;
+}
+
+export interface ApprovalsClearResult {
+  cleared: number;
+}
+
+export interface SyncResult {
+  presenceMsgId: number;
+  avatarMsgId: number | null;
+  configMsgId: number | null;
+}
+
 export interface CardResult {
   cardId: string;
   status: CardStatus;
   expiresAt: string;
-  decision?: "approve" | "deny";
+  decision?: "approve" | "approve_always" | "deny";
   options?: string[];
   text?: string;
   answers?: AskBatchAnswer[];
@@ -110,6 +196,9 @@ export interface StatusResult {
   ownerPaired: boolean;
   ownerDisplayName?: string;
   openCards: number;
+  configMsgId?: number | null;
+  pendingConfigActions?: number;
+  alwaysAllowCount?: number;
   socketPath: string;
 }
 
@@ -117,10 +206,19 @@ export type RpcRequest =
   | { id: string; method: "send"; params: SendParams }
   | { id: string; method: "ask"; params: AskParams }
   | { id: string; method: "approve"; params: ApproveParams }
+  | { id: string; method: "hook_approve"; params: HookApproveParams }
   | { id: string; method: "wait"; params: WaitParams }
   | { id: string; method: "cancel"; params: CancelParams }
   | { id: string; method: "presence"; params: PresenceParams }
   | { id: string; method: "avatar"; params: AvatarParams }
+  | { id: string; method: "config_publish"; params: ConfigPublishParams }
+  | { id: string; method: "config_get"; params: Record<string, never> }
+  | { id: string; method: "config_wait"; params: ConfigWaitParams }
+  | { id: string; method: "config_close"; params: Record<string, never> }
+  | { id: string; method: "approvals_list"; params: Record<string, never> }
+  | { id: string; method: "approvals_revoke"; params: ApprovalsRevokeParams }
+  | { id: string; method: "approvals_clear"; params: Record<string, never> }
+  | { id: string; method: "sync"; params: Record<string, never> }
   | { id: string; method: "status"; params: Record<string, never> }
   | { id: string; method: "shutdown"; params: Record<string, never> };
 

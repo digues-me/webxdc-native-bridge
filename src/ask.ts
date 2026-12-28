@@ -86,6 +86,7 @@ export interface ApprovalCardInput {
   prompt: string;
   details: string;
   approveLabel?: string;
+  allowAlwaysLabel?: string;
   denyLabel?: string;
 }
 
@@ -135,6 +136,50 @@ export function sliceCodePoints(text: string, maxCodePoints: number): string {
   const safe = text.toWellFormed();
   const chars = Array.from(safe);
   return chars.length <= maxCodePoints ? safe : chars.slice(0, maxCodePoints).join("");
+}
+
+/**
+ * Formats structured tool arguments into concise, human-readable lines for
+ * mobile approval cards instead of dumping raw JSON.
+ */
+export function formatApprovalDetails(toolInput: unknown, cwd?: string): string {
+  const lines: string[] = [];
+  if (cwd) {
+    lines.push(`cwd: ${cwd}`);
+  }
+  if (toolInput === null || toolInput === undefined) {
+    return lines.join("\n") || "(no arguments)";
+  }
+  if (typeof toolInput === "string") {
+    lines.push(toolInput);
+    return lines.join("\n");
+  }
+  if (typeof toolInput === "object" && !Array.isArray(toolInput)) {
+    const entries = Object.entries(toolInput as Record<string, unknown>);
+    if (entries.length === 0) {
+      lines.push("(no arguments)");
+      return lines.join("\n");
+    }
+    for (const [key, val] of entries) {
+      if (typeof val === "string") {
+        if (val.includes("\n")) {
+          lines.push(`${key}:`);
+          for (const sub of val.replace(/\r\n/g, "\n").split("\n")) {
+            lines.push(`  | ${sub}`);
+          }
+        } else {
+          lines.push(`${key}: ${val}`);
+        }
+      } else if (typeof val === "number" || typeof val === "boolean" || val === null) {
+        lines.push(`${key}: ${String(val)}`);
+      } else {
+        lines.push(`${key}: ${JSON.stringify(val)}`);
+      }
+    }
+    return lines.join("\n");
+  }
+  lines.push(JSON.stringify(toolInput, null, 2));
+  return lines.join("\n");
 }
 
 /**
@@ -288,6 +333,14 @@ export function buildOpenApprovalSnapshot(
     return { ok: false, reason: "details_too_long", error: "Approval details exceed 500 code points" };
   }
 
+  const options: Array<{ id: string; label: string; style: AskOptionStyle }> = [
+    { id: "approve", label: input.approveLabel ?? "Approve", style: "primary" },
+  ];
+  if (input.allowAlwaysLabel) {
+    options.push({ id: "approve_always", label: input.allowAlwaysLabel, style: "default" });
+  }
+  options.push({ id: "deny", label: input.denyLabel ?? "Deny", style: "destructive" });
+
   const raw: Record<string, unknown> = {
     v: 1,
     seq: 1,
@@ -298,10 +351,7 @@ export function buildOpenApprovalSnapshot(
     details: input.details,
     selection: "single",
     allowFreeText: false,
-    options: [
-      { id: "approve", label: input.approveLabel ?? "Approve", style: "primary" },
-      { id: "deny", label: input.denyLabel ?? "Deny", style: "destructive" },
-    ],
+    options,
   };
 
   const snapshot = validateSnapshot(raw);

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { basename } from "node:path";
-import { codePointLength, escapeControlAndBidi } from "./ask.ts";
+import { MAX_APPROVAL_KEY_LEN } from "./approvals.ts";
+import { codePointLength, escapeControlAndBidi, formatApprovalDetails } from "./ask.ts";
 import type { CardResult, DaemonClient } from "./protocol.ts";
 
 export type HookMode = "claude-permission" | "claude-pretool" | "codex-pretool";
@@ -27,6 +28,135 @@ export interface HookOutcome {
 }
 
 const MAX_PREAMBLE_CHARS = 3_600;
+const SHELL_META_RE = /[|;&`$<>()\n\r'"\\{}*?~!#=\[\]]/;
+const SUBCOMMAND_BINS = new Set(["git", "npm", "npx", "pnpm", "yarn", "cargo", "docker", "kubectl", "gh", "brew"]);
+const DENIED_ALWAYS_ALLOW_BINS = new Set([
+  "bash",
+  "sh",
+  "zsh",
+  "dash",
+  "fish",
+  "ksh",
+  "csh",
+  "tcsh",
+  "eval",
+  "exec",
+  "sudo",
+  "su",
+  "doas",
+  "env",
+  "xargs",
+  "ssh",
+  "scp",
+  "rsync",
+  "find",
+  "nohup",
+  "timeout",
+  "nice",
+  "time",
+  "command",
+  "builtin",
+  "python",
+  "python3",
+  "node",
+  "deno",
+  "bun",
+  "perl",
+  "ruby",
+  "php",
+  "lua",
+  "awk",
+  "sed",
+  "rm",
+  "rmdir",
+  "chmod",
+  "chown",
+  "dd",
+  "mkfs",
+  "kill",
+  "killall",
+  "pkill",
+  "curl",
+  "wget",
+  "nc",
+  "netcat",
+  "open",
+  "osascript",
+]);
+const DENIED_SUBCOMMANDS = new Set([
+  "npm run",
+  "npm exec",
+  "npm x",
+  "pnpm exec",
+  "pnpm dlx",
+  "yarn dlx",
+  "docker run",
+  "docker exec",
+  "kubectl exec",
+  "kubectl apply",
+  "kubectl delete",
+  "gh api",
+  "git push",
+  "git reset",
+  "git clean",
+  "git checkout",
+  "git rebase",
+  "git config",
+  "git filter-branch",
+]);
+
+function cwdScopeId(cwd?: string): { hash: string; project: string } | null {
+  if (!cwd) return null;
+  const trimmed = cwd.trim();
+  if (!trimmed) return null;
+  const hash = createHash("sha256").update(trimmed, "utf8").digest("hex").slice(0, 10);
+  return { hash, project: basename(trimmed) };
+}
+
+export function deriveHookApprovalScope(
+  toolName: string,
+  toolInput: unknown,
+  cwd?: string,
+): { key: string; label: string } | null {
+  const cwdScope = cwdScopeId(cwd);
+  if (toolName === "Bash") {
+    const rawCmd =
+      toolInput && typeof toolInput === "object" && !Array.isArray(toolInput)
+        ? (toolInput as Record<string, unknown>).command
+        : typeof toolInput === "string"
+          ? toolInput
+          : undefined;
+    if (typeof rawCmd !== "string") return null;
+    const trimmed = rawCmd.trim();
+    if (!trimmed || SHELL_META_RE.test(trimmed)) return null;
+    const tokens = trimmed.split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) return null;
+    const head = tokens[0]!;
+    // Refuse path-qualified commands (`./git`, `/tmp/x/git`) so local shadow binaries can never inherit a grant.
+    if (head.includes("/") || head.includes("\\") || !/^[A-Za-z0-9._-]+$/.test(head)) return null;
+    const lowerHead = head.toLowerCase();
+    if (DENIED_ALWAYS_ALLOW_BINS.has(lowerHead)) return null;
+
+    let scopeCmd = head;
+    if (SUBCOMMAND_BINS.has(lowerHead)) {
+      const second = tokens[1];
+      // Refuse flags before subcommand (`git -C dir status`, `git -c alias.x=!cmd`) or bare invocation.
+      if (!second || second.startsWith("-") || !/^[A-Za-z0-9._-]+$/.test(second)) return null;
+      scopeCmd = `${head} ${second}`;
+      if (DENIED_SUBCOMMANDS.has(`${lowerHead} ${second.toLowerCase()}`)) return null;
+    }
+
+    const key = cwdScope ? `hook:Bash:${cwdScope.hash}:${scopeCmd}` : `hook:Bash:global:${scopeCmd}`;
+    if (key.length > MAX_APPROVAL_KEY_LEN) return null;
+    const label = cwdScope ? `Bash: ${scopeCmd} (${cwdScope.project})` : `Bash: ${scopeCmd}`;
+    return { key, label };
+  }
+
+  const key = cwdScope ? `hook:${toolName}:${cwdScope.hash}` : `hook:${toolName}`;
+  if (key.length > MAX_APPROVAL_KEY_LEN) return null;
+  const label = cwdScope ? `${toolName} (${cwdScope.project})` : toolName;
+  return { key, label };
+}
 
 /**
  * Evaluates a Claude Code or Codex hook payload by requesting an explicit
@@ -97,11 +227,7 @@ export async function evaluateApprovalHook(
     const cwd = typeof input.cwd === "string" && input.cwd.trim() ? input.cwd.trim() : undefined;
     const project = cwd ? basename(cwd) : undefined;
 
-    const serializedArgs =
-      typeof input.tool_input === "string"
-        ? input.tool_input
-        : JSON.stringify(input.tool_input, null, 2);
-    const fullDetailsRaw = cwd ? `cwd: ${cwd}\n${serializedArgs}` : serializedArgs;
+    const fullDetailsRaw = formatApprovalDetails(input.tool_input, cwd);
     const safeArgs = escapeControlAndBidi(fullDetailsRaw);
 
     if (codePointLength(safeArgs) > MAX_PREAMBLE_CHARS) {
@@ -130,8 +256,11 @@ export async function evaluateApprovalHook(
     }
 
     const res = await client.call<CardResult>(
-      "approve",
+      "hook_approve",
       {
+        toolName,
+        toolInput: input.tool_input,
+        cwd,
         title: `Approve ${toolName}`,
         origin: project,
         prompt: `Allow ${toolName}?`,
@@ -143,7 +272,7 @@ export async function evaluateApprovalHook(
       { timeoutMs: (ttlSeconds + 15) * 1000 },
     );
 
-    if (res.status === "answered" && res.decision === "approve") {
+    if (res.status === "answered" && (res.decision === "approve" || res.decision === "approve_always")) {
       return allow();
     }
     if (res.status === "answered" && res.decision === "deny") {

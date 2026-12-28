@@ -20,7 +20,7 @@
 
 ## About
 
-A local single-owner bridge that lets your agents send updates, ask a single question or 2-4 questions in one card, request tool approvals, emit live ephemeral `presence` v1 states over `webxdc_realtime`, and publish animated `bot-avatar` v1 packs using the [webxdc-native](https://github.com/digues-me/webxdc-native) protocol. Question/approval cards, live presence and bot avatars render natively in Digues, with automatic WebXDC `index.html` fallback in Parla and Delta Chat
+A local single-owner bridge that lets your agents send updates, ask a single question or 2-4 questions in one card, request tool approvals (with optional revocable `Always allow` rules), emit live ephemeral `presence` v1 states over `webxdc_realtime`, publish animated `bot-avatar` v1 packs, and manage live silent `bot-config` v1 settings/documents/routines/permissions/commands using the [webxdc-native](https://github.com/digues-me/webxdc-native) protocol. All four v1 primitives render natively in Digues, with automatic WebXDC `index.html` fallback in Parla and Delta Chat
 
 No AI provider keys and no framework lock-in. One local daemon owns the Delta Chat account and card state over a private `0600` Unix socket. Looking for a complete self-hosted personal agent instead? See [minai](https://github.com/digues-me/minai)
 
@@ -61,6 +61,23 @@ webxdc-native-bridge presence --kind idle
 
 # Publish an animated bot-avatar v1 pack (also syncs bot profile photo from poster on a best-effort basis)
 webxdc-native-bridge avatar --file /path/to/bot.avatar.xdc
+
+# Publish or update a live silent bot-config v1 card (documents, routines, permissions, settings, slash commands)
+webxdc-native-bridge config publish --json '{
+  "title": "Agent Settings",
+  "documents": [{"id": "soul", "name": "SOUL.md", "rev": "r1", "editable": true, "content": "Be concise."}],
+  "commands": [{"name": "status", "description": "Show current task status"}]
+}'
+
+# Wait for owner edits/actions on the bot-config card (bridge-owned permissions & settings are handled automatically)
+webxdc-native-bridge config wait --wait 60
+
+# Inspect or revoke Always allow hook permissions
+webxdc-native-bridge approvals list
+webxdc-native-bridge approvals revoke --target "Bash: git status"
+
+# Rotate presence anchor, re-publish cached avatar pack, and refresh bot-config (owner can also send /sync in chat)
+webxdc-native-bridge sync
 ```
 
 - `setup` creates a dedicated account on `nine.testrun.org` by default (`--account-uri` / `DC_ACCOUNT_URI` to override) and prints two invite links (one for Digues, one for Parla and Delta Chat)
@@ -79,7 +96,7 @@ Or copy `skills/webxdc-native-bridge` directly into `~/.claude/skills/` (Claude 
 
 ### MCP stdio
 
-Exposes `owner_send`, `owner_ask`, `owner_request_approval`, `owner_wait`, `owner_cancel`, `owner_presence` and `owner_set_avatar` (50 s default wait for cards)
+Exposes `owner_send`, `owner_ask`, `owner_request_approval`, `owner_wait`, `owner_cancel`, `owner_presence`, `owner_set_avatar`, `owner_config_publish`, `owner_config_get`, `owner_config_wait`, `owner_config_close` and `owner_sync` (50 s default wait for cards/actions)
 
 ```sh
 # Claude Code

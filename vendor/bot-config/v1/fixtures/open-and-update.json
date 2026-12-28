@@ -1,0 +1,68 @@
+{
+  "name": "open bot-config, pending routine toggle, and echoed seq 2 snapshot",
+  "updates": [
+    {
+      "payload": {
+        "v": 1,
+        "seq": 1,
+        "state": "open",
+        "title": "Minai settings",
+        "documents": [
+          { "id": "soul", "name": "SOUL.md", "rev": "r1", "editable": true, "content": "Be concise." }
+        ],
+        "routines": [
+          { "id": "daily", "label": "Daily check-in", "schedule": "Every 24h", "enabled": false, "canRunNow": true }
+        ],
+        "settings": [
+          { "id": "model", "label": "Model", "kind": "select", "value": "fast", "options": ["fast", "deep"] }
+        ]
+      }
+    },
+    {
+      "payload": {
+        "v": 1,
+        "seq": 1,
+        "action": "toggle_routine",
+        "id": "daily",
+        "enabled": true
+      }
+    },
+    {
+      "payload": {
+        "v": 1,
+        "seq": 2,
+        "state": "open",
+        "title": "Minai settings",
+        "notice": "Enabled Daily check-in",
+        "documents": [
+          { "id": "soul", "name": "SOUL.md", "rev": "r1", "editable": true, "content": "Be concise." }
+        ],
+        "routines": [
+          { "id": "daily", "label": "Daily check-in", "schedule": "Every 24h", "enabled": true, "canRunNow": true }
+        ],
+        "settings": [
+          { "id": "model", "label": "Model", "kind": "select", "value": "fast", "options": ["fast", "deep"] }
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "snapshot": {
+      "v": 1,
+      "seq": 2,
+      "state": "open",
+      "title": "Minai settings",
+      "notice": "Enabled Daily check-in",
+      "documents": [
+        { "id": "soul", "name": "SOUL.md", "rev": "r1", "editable": true, "content": "Be concise." }
+      ],
+      "routines": [
+        { "id": "daily", "label": "Daily check-in", "schedule": "Every 24h", "enabled": true, "canRunNow": true }
+      ],
+      "settings": [
+        { "id": "model", "label": "Model", "kind": "select", "value": "fast", "options": ["fast", "deep"] }
+      ]
+    },
+    "pendingAction": null
+  }
+}

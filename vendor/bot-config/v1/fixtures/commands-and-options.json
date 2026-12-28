@@ -1,0 +1,72 @@
+{
+  "name": "commands with dynamic options update cleanly and invalid command updates are dropped",
+  "updates": [
+    {
+      "payload": {
+        "v": 1,
+        "seq": 1,
+        "state": "open",
+        "title": "Minai settings",
+        "commands": [
+          {
+            "name": "model",
+            "description": "Switch active AI model",
+            "args": "<alias|provider/model>",
+            "options": ["gpt", "glimmer"]
+          },
+          {
+            "name": "config",
+            "description": "Open bot settings"
+          }
+        ]
+      }
+    },
+    {
+      "payload": {
+        "v": 1,
+        "seq": 2,
+        "state": "open",
+        "title": "Minai settings",
+        "commands": [
+          { "name": "/bad-slash", "description": "Invalid leading slash" }
+        ]
+      }
+    },
+    {
+      "payload": {
+        "v": 1,
+        "seq": 3,
+        "state": "open",
+        "title": "Minai settings",
+        "commands": [
+          {
+            "name": "model",
+            "description": "Switch active AI model",
+            "args": "<alias|provider/model>",
+            "options": ["gpt", "claude"]
+          }
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "snapshot": {
+      "v": 1,
+      "seq": 3,
+      "state": "open",
+      "title": "Minai settings",
+      "documents": [],
+      "routines": [],
+      "settings": [],
+      "commands": [
+        {
+          "name": "model",
+          "description": "Switch active AI model",
+          "args": "<alias|provider/model>",
+          "options": ["gpt", "claude"]
+        }
+      ]
+    },
+    "pendingAction": null
+  }
+}

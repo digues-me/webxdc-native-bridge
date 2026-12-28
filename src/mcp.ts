@@ -165,6 +165,62 @@ const TOOLS = [
       },
     },
   },
+  {
+    name: "owner_config_publish",
+    description:
+      "Publish or update a silent webxdc-native bot-config v1 card (documents, routines with schedule/status, on-demand routineDetail, permissions, settings, slash commands). Bridge-owned permissions, settings, and /sync command are merged automatically unless replaceAll is true.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Card title (1-80 chars)" },
+        notice: { type: "string", description: "Optional transient feedback notice (1-200 chars)" },
+        documents: { type: "array", description: "0-8 editable or read-only documents (e.g. SOUL.md, MEMORY.md, RULES.md)" },
+        routines: { type: "array", description: "0-12 routines with schedule, enabled, canRunNow, canEdit, canDelete, and execution status" },
+        routineDetail: { type: "object", description: "Optional on-demand detail {id, rev, prompt, editable} in response to open_routine" },
+        permissions: { type: "array", description: "0-20 revocable permissions {id, label, grantedAt?}" },
+        settings: { type: "array", description: "0-12 toggle/select settings" },
+        commands: { type: "array", description: "0-20 slash commands {name, description?, args?, options?} for composer autocomplete" },
+        newCard: { type: "boolean", description: "Open a brand-new bot-config card instead of updating the live card" },
+        replaceAll: { type: "boolean", description: "Skip merging non-security bridge settings/commands (bridge Always allow permissions and kill switch are always preserved)" },
+      },
+    },
+  },
+  {
+    name: "owner_config_get",
+    description: "Read the current live bot-config v1 snapshot, pending external actions count, and bridge settings.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+    },
+  },
+  {
+    name: "owner_config_wait",
+    description:
+      "Wait for the next owner action on the live bot-config v1 card that requires external agent handling (update_document, toggle_routine, run_routine, open_routine, update_routine, delete_routine, external revoke_permission/set_setting, close). Bridge-owned permission revocations and bridge settings are handled automatically by the daemon.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        waitSeconds: { type: "number", description: "Seconds to wait before returning {status:'pending'} (default 50)" },
+      },
+    },
+  },
+  {
+    name: "owner_config_close",
+    description: "Close the current live bot-config v1 card (terminal state: closed).",
+    inputSchema: {
+      type: "object",
+      properties: {},
+    },
+  },
+  {
+    name: "owner_sync",
+    description:
+      "Rotate the silent .presence.xdc realtime anchor, re-publish the cached .avatar.xdc pack if present, and refresh the silent bot-config v1 card.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+    },
+  },
 ] as const;
 
 export async function startMcpStdioServer(client: DaemonClient): Promise<void> {
@@ -199,6 +255,16 @@ export async function startMcpStdioServer(client: DaemonClient): Promise<void> {
         result = await client.call("presence", args, { timeoutMs: 15_000 });
       } else if (name === "owner_set_avatar") {
         result = await client.call("avatar", args, { timeoutMs: 30_000 });
+      } else if (name === "owner_config_publish") {
+        result = await client.call("config_publish", args, { timeoutMs: 20_000 });
+      } else if (name === "owner_config_get") {
+        result = await client.call("config_get", {}, { timeoutMs: 10_000 });
+      } else if (name === "owner_config_wait") {
+        result = await client.call("config_wait", { waitSeconds }, { timeoutMs });
+      } else if (name === "owner_config_close") {
+        result = await client.call("config_close", {}, { timeoutMs: 15_000 });
+      } else if (name === "owner_sync") {
+        result = await client.call("sync", {}, { timeoutMs: 30_000 });
       } else {
         return {
           isError: true,

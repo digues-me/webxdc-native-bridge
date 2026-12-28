@@ -35,6 +35,14 @@ Usage:
   webxdc-native-bridge cancel --card <cardId> [--data-dir <dir>]
   webxdc-native-bridge presence --kind <kind> [--label <text>] [--ttl-ms <ms>] [--data-dir <dir>]
   webxdc-native-bridge avatar --file <path.avatar.xdc> [--data-dir <dir>]
+  webxdc-native-bridge config publish --json <json> [--new-card] [--replace-all] [--data-dir <dir>]
+  webxdc-native-bridge config get [--data-dir <dir>]
+  webxdc-native-bridge config wait [--wait <seconds>] [--data-dir <dir>]
+  webxdc-native-bridge config close [--data-dir <dir>]
+  webxdc-native-bridge approvals list [--data-dir <dir>]
+  webxdc-native-bridge approvals revoke --target <id|key|label> [--data-dir <dir>]
+  webxdc-native-bridge approvals clear [--data-dir <dir>]
+  webxdc-native-bridge sync [--data-dir <dir>]
   webxdc-native-bridge hook --mode <claude-permission|claude-pretool|codex-pretool> [--ttl <seconds>] [--data-dir <dir>]
   webxdc-native-bridge mcp [--data-dir <dir>]`);
 }
@@ -240,6 +248,72 @@ async function main(): Promise<void> {
     if (!file) throw new Error("--file <path.avatar.xdc> is required");
     const { resolve } = await import("node:path");
     const res = await client.call("avatar", { file: resolve(file) }, { timeoutMs: 30_000 });
+    console.log(JSON.stringify(res));
+    return;
+  }
+
+  if (cmd === "config") {
+    const sub = args[1];
+    if (sub === "publish") {
+      const rawJson = parseFlag(args, "--json") ?? readStdinText().trim();
+      const payload = rawJson ? (JSON.parse(rawJson) as Record<string, unknown>) : {};
+      const newCard = hasFlag(args, "--new-card") || Boolean(payload.newCard);
+      const replaceAll = hasFlag(args, "--replace-all") || Boolean(payload.replaceAll);
+      const res = await client.call(
+        "config_publish",
+        { ...payload, newCard, replaceAll },
+        { timeoutMs: 20_000 },
+      );
+      console.log(JSON.stringify(res));
+      return;
+    }
+    if (sub === "get") {
+      const res = await client.call("config_get", {}, { timeoutMs: 10_000 });
+      console.log(JSON.stringify(res, null, 2));
+      return;
+    }
+    if (sub === "wait") {
+      const waitSeconds = hasFlag(args, "--no-wait") ? 0 : Number(parseFlag(args, "--wait") ?? "50");
+      const res = await client.call(
+        "config_wait",
+        { waitSeconds },
+        { timeoutMs: Math.max(15_000, (waitSeconds + 15) * 1000) },
+      );
+      console.log(JSON.stringify(res));
+      return;
+    }
+    if (sub === "close") {
+      const res = await client.call("config_close", {}, { timeoutMs: 15_000 });
+      console.log(JSON.stringify(res));
+      return;
+    }
+    throw new Error(`Unknown config subcommand: ${String(sub)} (expected: publish | get | wait | close)`);
+  }
+
+  if (cmd === "approvals") {
+    const sub = args[1] ?? "list";
+    if (sub === "list") {
+      const res = await client.call("approvals_list", {}, { timeoutMs: 10_000 });
+      console.log(JSON.stringify(res, null, 2));
+      return;
+    }
+    if (sub === "revoke") {
+      const target = parseFlag(args, "--target") ?? args[2];
+      if (!target) throw new Error("--target <id|key|label> is required");
+      const res = await client.call("approvals_revoke", { target }, { timeoutMs: 15_000 });
+      console.log(JSON.stringify(res));
+      return;
+    }
+    if (sub === "clear") {
+      const res = await client.call("approvals_clear", {}, { timeoutMs: 15_000 });
+      console.log(JSON.stringify(res));
+      return;
+    }
+    throw new Error(`Unknown approvals subcommand: ${String(sub)} (expected: list | revoke | clear)`);
+  }
+
+  if (cmd === "sync") {
+    const res = await client.call("sync", {}, { timeoutMs: 30_000 });
     console.log(JSON.stringify(res));
     return;
   }

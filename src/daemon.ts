@@ -1,8 +1,9 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { chmodSync, existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
-import { dirname, extname, join } from "node:path";
+import { dirname, extname, join, resolve } from "node:path";
+import { AlwaysAllowStore, isAlwaysAllowPermissionId } from "./approvals.ts";
 import {
   buildOpenApprovalSnapshot,
   buildOpenBatchQuestionSnapshot,
@@ -10,10 +11,21 @@ import {
   buildTerminalSnapshot,
   formatOriginTitle,
   parseIncomingAction,
+  sliceCodePoints,
   type AskSnapshot,
   type TerminalOutcome,
 } from "./ask.ts";
+import {
+  fitBotConfigSnapshot,
+  parseIncomingBotConfigAction,
+  type BotConfigCommand,
+  type BotConfigPermission,
+  type BotConfigSetting,
+  type BotConfigSnapshot,
+  type BotConfigSnapshotInput,
+} from "./bot-config.ts";
 import type { BridgeTransport } from "./deltachat.ts";
+import { deriveHookApprovalScope } from "./hook.ts";
 import {
   buildPresenceEvent,
   encodeControlFrame,
@@ -21,22 +33,32 @@ import {
   validateBotAvatarXdcFile,
 } from "./presence.ts";
 import type {
+  ApprovalsClearResult,
+  ApprovalsListResult,
+  ApprovalsRevokeParams,
+  ApprovalsRevokeResult,
   ApproveParams,
   AskParams,
   AvatarParams,
   AvatarResult,
   CancelParams,
   CardResult,
+  ConfigPublishParams,
+  ConfigStateResult,
+  ConfigWaitParams,
+  ConfigWaitResult,
   DaemonPaths,
+  HookApproveParams,
   PresenceParams,
   PresenceResult,
   RpcRequest,
   RpcResponse,
   SendParams,
   StatusResult,
+  SyncResult,
   WaitParams,
 } from "./protocol.ts";
-import { CardStore, type StoredCardRow } from "./store.ts";
+import { CardStore, type StoredBotConfigState, type StoredCardRow, type StoredConfigActionRow } from "./store.ts";
 
 export interface DaemonOptions {
   readonly paths: DaemonPaths;
@@ -58,12 +80,15 @@ function formatError(err: unknown): string {
 export class WebxdcNativeDaemon {
   readonly #paths: DaemonPaths;
   readonly #store: CardStore;
+  readonly #approvals: AlwaysAllowStore;
   readonly #transport: BridgeTransport;
   readonly #events = new EventEmitter();
   readonly #sockets = new Set<Socket>();
   readonly #now: () => number;
   readonly #syncWaitMs: number;
   readonly #sweepIntervalMs: number;
+  readonly #cardLastSerial = new Map<number, number>();
+  #botConfigQueue: Promise<unknown> = Promise.resolve();
   #server: Server | null = null;
   #sweepTimer: NodeJS.Timeout | null = null;
   #closed = false;
@@ -82,8 +107,9 @@ export class WebxdcNativeDaemon {
   constructor(options: DaemonOptions) {
     this.#paths = options.paths;
     this.#store = options.store;
-    this.#transport = options.transport;
     this.#now = options.now ?? (() => Date.now());
+    this.#approvals = new AlwaysAllowStore(options.paths.approvalsPath, { now: this.#now });
+    this.#transport = options.transport;
     this.#syncWaitMs = options.syncWaitMs ?? 2_000;
     this.#sweepIntervalMs = options.sweepIntervalMs ?? 5_000;
     this.#events.setMaxListeners(128);
@@ -106,6 +132,13 @@ export class WebxdcNativeDaemon {
       (msgId) => {
         this.#handleRealtimeAdvertisement(msgId);
       },
+      async (chatId, text) => {
+        try {
+          await this.#handleIncomingText(chatId, text);
+        } catch {
+          // Never crash the daemon on incoming chat commands.
+        }
+      },
     );
 
     this.#warmJoinPersistedAnchor();
@@ -113,13 +146,24 @@ export class WebxdcNativeDaemon {
     // 2. Purge any orphaned card intents left behind by a crash before send completed.
     this.#store.purgeOrphanedIntents();
 
-    // 3. Re-read updates for all open cards to capture offline owner responses.
+    // 3. Re-read updates for all open cards and live bot-config card to capture offline owner responses.
     for (const card of this.#store.getOpenCards()) {
       if (card.msgId !== null) {
         try {
           await this.processUpdatesForMsg(card.msgId);
         } catch {
           // Continue startup even if one message fails to fetch.
+        }
+      }
+    }
+    const ownerOnStart = this.#store.getOwner();
+    if (ownerOnStart) {
+      const cfg = this.#store.getBotConfigState(ownerOnStart);
+      if (cfg && cfg.snapshot.state === "open") {
+        try {
+          await this.#processBotConfigUpdates(cfg.msgId);
+        } catch {
+          // Continue startup even if bot-config update fetch fails.
         }
       }
     }
@@ -192,15 +236,27 @@ export class WebxdcNativeDaemon {
   }
 
   async processUpdatesForMsg(msgId: number): Promise<void> {
+    const owner = this.#store.getOwner();
+    if (owner) {
+      const cfg = this.#store.getBotConfigState(owner);
+      if (cfg && cfg.msgId === msgId) {
+        await this.#processBotConfigUpdates(msgId);
+        return;
+      }
+    }
+
     const card = this.#store.getCardByMsgId(msgId);
     if (!card || card.status !== "pending") return;
-    const owner = this.#store.getOwner();
     if (owner && card.chatId !== owner.chatId) return;
     // Enforce strict expiry deadline for approvals so stale taps after timeout never approve.
     if (card.kind === "approval" && this.#now() >= card.expiresAt) return;
 
-    const updates = await this.#transport.fetchWebxdcUpdates(msgId);
+    const lastSerial = this.#cardLastSerial.get(msgId) ?? 0;
+    const updates = await this.#transport.fetchWebxdcUpdates(msgId, lastSerial);
     for (const u of updates) {
+      if (u.serial > (this.#cardLastSerial.get(msgId) ?? 0)) {
+        this.#cardLastSerial.set(msgId, u.serial);
+      }
       const action = parseIncomingAction(u.payload, card.openSnapshot);
       if (!action) continue;
 
@@ -217,12 +273,38 @@ export class WebxdcNativeDaemon {
         };
       }
 
+      if (
+        card.kind === "approval" &&
+        outcome.state === "answered" &&
+        outcome.options?.[0] === "approve_always"
+      ) {
+        const canGrant =
+          this.#store.getBridgeSettings().alwaysAllowEnabled &&
+          Boolean(card.approvalKey) &&
+          Boolean(card.approvalLabel);
+        let granted = false;
+        if (canGrant && card.approvalKey && card.approvalLabel) {
+          try {
+            this.#approvals.grant(card.approvalKey, card.approvalLabel);
+            granted = true;
+          } catch {
+            granted = false;
+          }
+        }
+        if (granted && card.approvalLabel) {
+          void this.#refreshLiveBotConfig(`Always allowed: ${card.approvalLabel}`).catch(() => {});
+        } else {
+          outcome = { state: "answered", options: ["approve"] };
+        }
+      }
+
       const { transitioned, card: updated } = this.#store.recordTerminalOutcome(
         card.cardId,
         outcome,
         this.#now(),
       );
       if (transitioned && updated) {
+        this.#cardLastSerial.delete(msgId);
         this.#events.emit(`card:${card.cardId}`, updated);
         await this.#sendTerminalEcho(updated);
       }
@@ -369,11 +451,15 @@ export class WebxdcNativeDaemon {
     switch (req.method) {
       case "status": {
         const owner = this.#store.getOwner();
+        const cfg = owner ? this.#store.getBotConfigState(owner) : null;
         const res: StatusResult = {
           running: true,
           ownerPaired: owner !== null,
           ownerDisplayName: owner?.displayName,
           openCards: this.#store.getOpenCards().length,
+          configMsgId: cfg && cfg.snapshot.state === "open" ? cfg.msgId : null,
+          pendingConfigActions: this.#store.countPendingConfigActions(),
+          alwaysAllowCount: this.#approvals.list().length,
           socketPath: this.#paths.socketPath,
         };
         return res;
@@ -402,6 +488,10 @@ export class WebxdcNativeDaemon {
 
       case "approve": {
         return this.#handleApprove(params as unknown as ApproveParams);
+      }
+
+      case "hook_approve": {
+        return this.#handleHookApprove(params as unknown as HookApproveParams);
       }
 
       case "wait": {
@@ -441,6 +531,54 @@ export class WebxdcNativeDaemon {
 
       case "avatar": {
         return this.#handleAvatar(params as unknown as AvatarParams);
+      }
+
+      case "config_publish": {
+        return this.#handleConfigPublish(params as unknown as ConfigPublishParams);
+      }
+
+      case "config_get": {
+        return this.#handleConfigGet();
+      }
+
+      case "config_wait": {
+        return this.#handleConfigWait(params as unknown as ConfigWaitParams);
+      }
+
+      case "config_close": {
+        return this.#handleConfigClose();
+      }
+
+      case "approvals_list": {
+        const res: ApprovalsListResult = { entries: this.#approvals.list() };
+        return res;
+      }
+
+      case "approvals_revoke": {
+        const revokeParams = params as unknown as ApprovalsRevokeParams;
+        const target = typeof revokeParams.target === "string" ? revokeParams.target.trim() : "";
+        if (!target) throw new Error("target is required");
+        const outcome = this.#approvals.revoke(target);
+        if (outcome.ok) {
+          void this.#refreshLiveBotConfig(`Revoked ${outcome.entry.label}`).catch(() => {});
+          const res: ApprovalsRevokeResult = { revoked: true, entry: outcome.entry };
+          return res;
+        }
+        const res: ApprovalsRevokeResult = { revoked: false, reason: outcome.reason };
+        return res;
+      }
+
+      case "approvals_clear": {
+        const cleared = this.#approvals.clear();
+        if (cleared > 0) {
+          void this.#refreshLiveBotConfig(`Revoked ${cleared} always-allow permission(s)`).catch(() => {});
+        }
+        const res: ApprovalsClearResult = { cleared };
+        return res;
+      }
+
+      case "sync": {
+        return this.#handleSync();
       }
 
       default:
@@ -556,6 +694,78 @@ export class WebxdcNativeDaemon {
     return this.#formatCardResult(waited);
   }
 
+  async #handleHookApprove(params: HookApproveParams): Promise<CardResult> {
+    const owner = this.#requireOwner();
+    const toolName = typeof params.toolName === "string" ? params.toolName.trim() : "";
+    if (!toolName) throw new Error("toolName is required");
+    const cwd = typeof params.cwd === "string" && params.cwd.trim() ? params.cwd.trim() : undefined;
+
+    const bridgeSettings = this.#store.getBridgeSettings();
+    const scope = bridgeSettings.alwaysAllowEnabled
+      ? deriveHookApprovalScope(toolName, params.toolInput, cwd)
+      : null;
+
+    if (scope && this.#approvals.has(scope.key)) {
+      return {
+        cardId: "always_allow",
+        status: "answered",
+        decision: "approve_always",
+        expiresAt: new Date(this.#now()).toISOString(),
+      };
+    }
+
+    const title = formatOriginTitle(params.title, params.origin) ?? "Approval";
+    const allowAlwaysLabel = scope
+      ? sliceCodePoints(`Always allow ${scope.label}`, 60)
+      : undefined;
+    const built = buildOpenApprovalSnapshot({
+      title,
+      prompt: params.prompt,
+      details: params.details,
+      approveLabel: params.approveLabel,
+      allowAlwaysLabel,
+      denyLabel: params.denyLabel,
+    });
+    if (!built.ok) throw new Error(built.error);
+
+    if (params.idempotencyKey) {
+      const existing = this.#store.findByIdempotencyKey(params.idempotencyKey);
+      if (existing) {
+        this.#checkIdempotencyConflict(existing, "approval", built.snapshot);
+        const waited = await this.#waitForCard(existing, params.waitSeconds ?? 50);
+        return this.#formatCardResult(waited);
+      }
+    }
+
+    const now = this.#now();
+    const ttlMs = Math.max(10, params.ttlSeconds ?? 1_200) * 1000;
+    const cardId = `c_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+
+    this.#store.createCardIntent({
+      cardId,
+      idempotencyKey: params.idempotencyKey ?? null,
+      kind: "approval",
+      chatId: owner.chatId,
+      openSnapshot: built.snapshot,
+      approvalKey: scope?.key ?? null,
+      approvalLabel: scope?.label ?? null,
+      expiresAt: now + ttlMs,
+      now,
+    });
+
+    let stored: StoredCardRow;
+    try {
+      const msgId = await this.#transport.sendAskCard(owner.chatId, cardId, built.snapshot);
+      stored = this.#store.attachCardMsgId(cardId, msgId, this.#now());
+    } catch (err) {
+      this.#store.deleteUnsentIntent(cardId);
+      throw err;
+    }
+
+    const waited = await this.#waitForCard(stored, params.waitSeconds ?? 50);
+    return this.#formatCardResult(waited);
+  }
+
   async #ensureRealtimeAnchorMsgId(): Promise<number> {
     const owner = this.#requireOwner();
     const existing = this.#store.getRealtimeAnchorMsgId(owner);
@@ -624,6 +834,14 @@ export class WebxdcNativeDaemon {
     this.#warmJoinTimer.unref();
   }
 
+  #evictStaleAnchorIfMissing(msgId: number, err: unknown): void {
+    const msg = formatError(err);
+    this.#advertisedMsgIds.delete(msgId);
+    if (/not found|does not exist|no such/i.test(msg)) {
+      this.#store.clearRealtimeAnchor();
+    }
+  }
+
   async #handlePresence(params: PresenceParams): Promise<PresenceResult> {
     this.#requireOwner();
     const built = buildPresenceEvent({
@@ -632,6 +850,18 @@ export class WebxdcNativeDaemon {
       ttlMs: params.ttlMs,
     });
     if (!built.ok) throw new Error(built.error);
+
+    const bridgeSettings = this.#store.getBridgeSettings();
+    if (!bridgeSettings.presenceEnabled && built.event.kind !== "idle") {
+      return {
+        sent: false,
+        throttled: false,
+        msgId: 0,
+        kind: built.event.kind,
+        ...(built.event.label ? { label: built.event.label } : {}),
+        ttlMs: built.event.ttlMs,
+      };
+    }
 
     const msgId = await this.#ensureRealtimeAnchorMsgId();
     const now = this.#now();
@@ -655,7 +885,12 @@ export class WebxdcNativeDaemon {
     this.#clearPresenceTimers();
 
     if (!this.#advertisedMsgIds.has(msgId)) {
-      await this.#transport.advertiseRealtime(msgId);
+      try {
+        await this.#transport.advertiseRealtime(msgId);
+      } catch (err) {
+        this.#evictStaleAnchorIfMissing(msgId, err);
+        throw err;
+      }
       if (this.#presenceGen !== gen || this.#closed) {
         return {
           sent: false,
@@ -670,7 +905,12 @@ export class WebxdcNativeDaemon {
     }
 
     const frame = encodeControlFrame(this.#realtimeSid, this.#realtimeSeq++, built.event);
-    await this.#transport.sendRealtimeData(msgId, frame);
+    try {
+      await this.#transport.sendRealtimeData(msgId, frame);
+    } catch (err) {
+      this.#evictStaleAnchorIfMissing(msgId, err);
+      throw err;
+    }
     if (this.#presenceGen !== gen || this.#closed) {
       return {
         sent: true,
@@ -692,24 +932,27 @@ export class WebxdcNativeDaemon {
       const startedAt = this.#now();
       this.#activePresence = { msgId, event: built.event, frame, startedAt };
       this.#scheduleRetransmitBurst(msgId, frame, gen, [500, 1_500, 3_000]);
-      const refreshMs = Math.max(3_000, Math.floor(built.event.ttlMs * 0.5));
-      this.#presenceRefreshTimer = setInterval(() => {
-        if (this.#closed || this.#presenceGen !== gen) {
-          this.#clearPresenceTimers();
-          return;
-        }
-        if (this.#now() - startedAt > 5 * 60_000) {
-          this.#clearPresenceTimers();
-          this.#activePresence = null;
-          return;
-        }
-        const refreshFrame = encodeControlFrame(this.#realtimeSid, this.#realtimeSeq++, built.event);
-        if (this.#activePresence) {
-          this.#activePresence = { ...this.#activePresence, frame: refreshFrame };
-        }
-        void this.#transport.sendRealtimeData(msgId, refreshFrame).catch(() => {});
-      }, refreshMs);
-      this.#presenceRefreshTimer.unref();
+      // Only run periodic keep-alive when ttlMs >= 4000 (spec: at most once every 3s, so shorter TTLs expire naturally).
+      if (built.event.ttlMs >= 4_000) {
+        const refreshMs = Math.max(3_000, Math.floor(built.event.ttlMs * 0.5));
+        this.#presenceRefreshTimer = setInterval(() => {
+          if (this.#closed || this.#presenceGen !== gen) {
+            this.#clearPresenceTimers();
+            return;
+          }
+          if (this.#now() - startedAt > 5 * 60_000) {
+            this.#clearPresenceTimers();
+            this.#activePresence = null;
+            return;
+          }
+          const refreshFrame = encodeControlFrame(this.#realtimeSid, this.#realtimeSeq++, built.event);
+          if (this.#activePresence) {
+            this.#activePresence = { ...this.#activePresence, frame: refreshFrame };
+          }
+          void this.#transport.sendRealtimeData(msgId, refreshFrame).catch(() => {});
+        }, refreshMs);
+        this.#presenceRefreshTimer.unref();
+      }
     }
 
     return {
@@ -732,6 +975,17 @@ export class WebxdcNativeDaemon {
       validated.pack.filePath,
       validated.pack.filename,
     );
+    // Cache the last published pack under dataDir so /sync can re-publish it without an external file path.
+    try {
+      if (resolve(validated.pack.filePath) !== resolve(this.#paths.cachedAvatarPackPath)) {
+        mkdirSync(dirname(this.#paths.cachedAvatarPackPath), { recursive: true, mode: 0o700 });
+        const tmp = `${this.#paths.cachedAvatarPackPath}.tmp-${process.pid}`;
+        copyFileSync(validated.pack.filePath, tmp);
+        renameSync(tmp, this.#paths.cachedAvatarPackPath);
+      }
+    } catch {
+      // Best-effort avatar pack caching.
+    }
     // Keep the bot's Delta Chat profile photo in sync with the pack's poster for chat lists and fallback clients.
     let selfAvatarSynced = false;
     if (this.#transport.setSelfAvatar) {
@@ -754,6 +1008,509 @@ export class WebxdcNativeDaemon {
       stateCount: validated.pack.stateCount,
       selfAvatarSynced,
     };
+  }
+
+  #runBotConfigSerialized<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.#botConfigQueue.then(fn, fn);
+    this.#botConfigQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  #buildMergedBotConfigSnapshot(
+    seq: number,
+    externalInput: BotConfigSnapshotInput | null,
+    opts?: { notice?: string; state?: "open" | "closed"; replaceAll?: boolean; isOpening?: boolean },
+  ): BotConfigSnapshot {
+    const title = externalInput?.title ?? "Agent Bridge settings";
+    const state = opts?.state ?? externalInput?.state ?? "open";
+    const notice = opts?.notice;
+    if (state === "closed") {
+      const closed: BotConfigSnapshot = {
+        v: 1,
+        seq,
+        state: "closed",
+        title,
+        ...(notice ? { notice } : {}),
+        documents: [],
+        routines: [],
+        settings: [],
+      };
+      const fitted = fitBotConfigSnapshot(closed, { isOpening: opts?.isOpening });
+      if (!fitted.ok) throw new Error(fitted.error);
+      return fitted.snapshot;
+    }
+
+    const replaceAll = opts?.replaceAll ?? false;
+    const bridgeSettings = this.#store.getBridgeSettings();
+
+    // Always keep bridge-owned permissions and kill-switch visible even with replaceAll
+    // so an agent can never hide owner Always-allow grants from Digues.
+    const bridgePerms: BotConfigPermission[] = this.#approvals.toBotConfigPermissions(20);
+    const seenPermIds = new Set(bridgePerms.map((p) => p.id));
+    const permissions: BotConfigPermission[] = [...bridgePerms];
+    for (const p of externalInput?.permissions ?? []) {
+      if (isAlwaysAllowPermissionId(p.id)) continue;
+      if (!seenPermIds.has(p.id) && permissions.length < 20) {
+        seenPermIds.add(p.id);
+        permissions.push(p);
+      }
+    }
+
+    const bridgeSettingList: BotConfigSetting[] = replaceAll
+      ? [
+          {
+            id: "bridge_always_allow",
+            label: "Always allow button",
+            kind: "toggle",
+            value: bridgeSettings.alwaysAllowEnabled,
+          },
+        ]
+      : [
+          {
+            id: "bridge_always_allow",
+            label: "Always allow button",
+            kind: "toggle",
+            value: bridgeSettings.alwaysAllowEnabled,
+          },
+          {
+            id: "bridge_presence",
+            label: "Live activity presence",
+            kind: "toggle",
+            value: bridgeSettings.presenceEnabled,
+          },
+        ];
+    const seenSettingIds = new Set(bridgeSettingList.map((s) => s.id));
+    const settings: BotConfigSetting[] = [...bridgeSettingList];
+    for (const s of externalInput?.settings ?? []) {
+      if (s.id.startsWith("bridge_")) continue;
+      if (!seenSettingIds.has(s.id) && settings.length < 12) {
+        seenSettingIds.add(s.id);
+        settings.push(s);
+      }
+    }
+
+    const bridgeCommands: BotConfigCommand[] = replaceAll
+      ? []
+      : [{ name: "sync", description: "Re-sync presence, avatar, and settings anchors" }];
+    const seenCommandNames = new Set(bridgeCommands.map((c) => c.name.toLowerCase()));
+    const commands: BotConfigCommand[] = [...bridgeCommands];
+    for (const c of externalInput?.commands ?? []) {
+      const lower = c.name.toLowerCase();
+      if (!seenCommandNames.has(lower) && commands.length < 20) {
+        seenCommandNames.add(lower);
+        commands.push(c);
+      }
+    }
+
+    const raw: BotConfigSnapshot = {
+      v: 1,
+      seq,
+      state: "open",
+      title,
+      ...(notice ? { notice } : {}),
+      documents: [...(externalInput?.documents ?? [])],
+      routines: [...(externalInput?.routines ?? [])],
+      ...(externalInput?.routineDetail ? { routineDetail: externalInput.routineDetail } : {}),
+      ...(permissions.length > 0 ? { permissions } : {}),
+      settings,
+      ...(commands.length > 0 ? { commands } : {}),
+    };
+    const fitted = fitBotConfigSnapshot(raw, { isOpening: opts?.isOpening });
+    if (!fitted.ok) throw new Error(fitted.error);
+    return fitted.snapshot;
+  }
+
+  async #publishBotConfigStateUnlocked(
+    externalInput: BotConfigSnapshotInput | null,
+    opts?: {
+      notice?: string;
+      newCard?: boolean;
+      replaceAll?: boolean;
+      source?: "external" | "bridge";
+      lastSerial?: number;
+    },
+  ): Promise<ConfigStateResult> {
+    const owner = this.#requireOwner();
+    if (!this.#transport.sendBotConfigCard || !this.#transport.sendBotConfigUpdate) {
+      throw new Error("Transport does not support bot-config v1");
+    }
+
+    // Strip transient `notice` from persisted externalInput so it never replays on future refreshes.
+    const persistedExternalInput: BotConfigSnapshotInput | null = externalInput
+      ? {
+          ...(externalInput.title !== undefined ? { title: externalInput.title } : {}),
+          ...(externalInput.documents !== undefined ? { documents: externalInput.documents } : {}),
+          ...(externalInput.routines !== undefined ? { routines: externalInput.routines } : {}),
+          ...(externalInput.routineDetail !== undefined ? { routineDetail: externalInput.routineDetail } : {}),
+          ...(externalInput.permissions !== undefined ? { permissions: externalInput.permissions } : {}),
+          ...(externalInput.settings !== undefined ? { settings: externalInput.settings } : {}),
+          ...(externalInput.commands !== undefined ? { commands: externalInput.commands } : {}),
+        }
+      : null;
+
+    const existing = this.#store.getBotConfigState(owner);
+    const shouldOpenNew = !existing || existing.snapshot.state !== "open" || Boolean(opts?.newCard);
+    const replaceAll = opts?.replaceAll ?? existing?.replaceAll ?? false;
+    const source = opts?.source ?? "external";
+
+    if (shouldOpenNew) {
+      const snapshot = this.#buildMergedBotConfigSnapshot(1, persistedExternalInput, {
+        notice: opts?.notice,
+        replaceAll,
+        isOpening: true,
+      });
+      // Send new card first so if sending fails, the previous live card remains open and usable.
+      const msgId = await this.#transport.sendBotConfigCard(owner.chatId, snapshot);
+      if (existing && existing.snapshot.state === "open") {
+        const closedSnap = this.#buildMergedBotConfigSnapshot(existing.snapshot.seq + 1, existing.externalInput, {
+          state: "closed",
+          replaceAll: existing.replaceAll,
+        });
+        await this.#transport.sendBotConfigUpdate(owner.chatId, existing.msgId, closedSnap, false).catch(() => {});
+      }
+      if (source === "external") {
+        this.#store.clearPendingConfigActions();
+      }
+      const nextState: StoredBotConfigState = {
+        accountId: owner.accountId,
+        contactId: owner.contactId,
+        chatId: owner.chatId,
+        msgId,
+        snapshot,
+        lastSerial: 0,
+        actedSeq: 0,
+        externalInput: persistedExternalInput,
+        replaceAll,
+      };
+      this.#store.setBotConfigState(nextState);
+      return {
+        msgId,
+        snapshot,
+        pendingActions: this.#store.countPendingConfigActions(),
+        bridgeSettings: this.#store.getBridgeSettings(),
+      };
+    }
+
+    const nextSeq = existing.snapshot.seq + 1;
+    const snapshot = this.#buildMergedBotConfigSnapshot(nextSeq, persistedExternalInput, {
+      notice: opts?.notice,
+      replaceAll,
+      isOpening: false,
+    });
+    await this.#transport.sendBotConfigUpdate(owner.chatId, existing.msgId, snapshot, false);
+    if (source === "external") {
+      this.#store.markConfigActionsHandledUpTo(existing.msgId, existing.snapshot.seq);
+    }
+    const nextState: StoredBotConfigState = {
+      ...existing,
+      snapshot,
+      lastSerial: Math.max(existing.lastSerial, opts?.lastSerial ?? existing.lastSerial),
+      externalInput: persistedExternalInput,
+      replaceAll,
+    };
+    this.#store.setBotConfigState(nextState);
+    return {
+      msgId: existing.msgId,
+      snapshot,
+      pendingActions: this.#store.countPendingConfigActions(),
+      bridgeSettings: this.#store.getBridgeSettings(),
+    };
+  }
+
+  async #refreshLiveBotConfig(notice?: string): Promise<void> {
+    return this.#runBotConfigSerialized(async () => {
+      const owner = this.#store.getOwner();
+      if (!owner || !this.#transport.sendBotConfigCard || !this.#transport.sendBotConfigUpdate) return;
+      const existing = this.#store.getBotConfigState(owner);
+      if (!existing) {
+        await this.#publishBotConfigStateUnlocked(null, { notice, source: "bridge" });
+        return;
+      }
+      if (existing.snapshot.state !== "open") return;
+      await this.#publishBotConfigStateUnlocked(existing.externalInput, {
+        notice,
+        replaceAll: existing.replaceAll,
+        source: "bridge",
+      });
+    });
+  }
+
+  async #handleConfigPublish(params: ConfigPublishParams): Promise<ConfigStateResult> {
+    return this.#runBotConfigSerialized(async () => {
+      const externalInput: BotConfigSnapshotInput = {
+        ...(params.title !== undefined ? { title: params.title } : {}),
+        ...(params.documents !== undefined ? { documents: params.documents } : {}),
+        ...(params.routines !== undefined ? { routines: params.routines } : {}),
+        ...(params.routineDetail !== undefined ? { routineDetail: params.routineDetail } : {}),
+        ...(params.permissions !== undefined ? { permissions: params.permissions } : {}),
+        ...(params.settings !== undefined ? { settings: params.settings } : {}),
+        ...(params.commands !== undefined ? { commands: params.commands } : {}),
+      };
+      return this.#publishBotConfigStateUnlocked(externalInput, {
+        notice: params.notice,
+        newCard: params.newCard,
+        replaceAll: params.replaceAll,
+        source: "external",
+      });
+    });
+  }
+
+  #handleConfigGet(): ConfigStateResult {
+    const owner = this.#requireOwner();
+    const cfg = this.#store.getBotConfigState(owner);
+    return {
+      msgId: cfg ? cfg.msgId : null,
+      snapshot: cfg ? cfg.snapshot : null,
+      pendingActions: this.#store.countPendingConfigActions(),
+      bridgeSettings: this.#store.getBridgeSettings(),
+    };
+  }
+
+  async #handleConfigWait(params: ConfigWaitParams): Promise<ConfigWaitResult> {
+    this.#requireOwner();
+    const rawWait = params.waitSeconds ?? 50;
+    const waitSeconds = Number.isFinite(rawWait) ? Math.max(0, Math.min(3_600, rawWait)) : 50;
+
+    return new Promise<ConfigWaitResult>((resolve) => {
+      let settled = false;
+      const finish = (res: ConfigWaitResult) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        this.#events.off("config:action", onAction);
+        resolve(res);
+      };
+      const onAction = (row: StoredConfigActionRow) => {
+        finish({
+          status: "action",
+          actionId: row.actionId,
+          msgId: row.msgId,
+          seq: row.seq,
+          action: row.action,
+        });
+      };
+      const timer = setTimeout(() => {
+        finish({ status: "pending" });
+      }, waitSeconds * 1000);
+
+      this.#events.once("config:action", onAction);
+
+      const existing = this.#store.getNextPendingConfigAction();
+      if (existing) {
+        finish({
+          status: "action",
+          actionId: existing.actionId,
+          msgId: existing.msgId,
+          seq: existing.seq,
+          action: existing.action,
+        });
+      } else if (waitSeconds <= 0) {
+        finish({ status: "pending" });
+      }
+    });
+  }
+
+  async #handleConfigCloseUnlocked(): Promise<ConfigStateResult> {
+    const owner = this.#requireOwner();
+    const existing = this.#store.getBotConfigState(owner);
+    if (!existing || existing.snapshot.state === "closed") {
+      return this.#handleConfigGet();
+    }
+    if (!this.#transport.sendBotConfigUpdate) {
+      throw new Error("Transport does not support bot-config v1");
+    }
+    const closedSnap = this.#buildMergedBotConfigSnapshot(existing.snapshot.seq + 1, existing.externalInput, {
+      state: "closed",
+      replaceAll: existing.replaceAll,
+    });
+    await this.#transport.sendBotConfigUpdate(owner.chatId, existing.msgId, closedSnap, false);
+    this.#store.clearPendingConfigActions();
+    this.#store.setBotConfigState({
+      ...existing,
+      snapshot: closedSnap,
+    });
+    return {
+      msgId: existing.msgId,
+      snapshot: closedSnap,
+      pendingActions: 0,
+      bridgeSettings: this.#store.getBridgeSettings(),
+    };
+  }
+
+  async #handleConfigClose(): Promise<ConfigStateResult> {
+    return this.#runBotConfigSerialized(() => this.#handleConfigCloseUnlocked());
+  }
+
+  async #processBotConfigUpdates(msgId: number): Promise<void> {
+    return this.#runBotConfigSerialized(async () => {
+      const owner = this.#store.getOwner();
+      if (!owner) return;
+      let cfg = this.#store.getBotConfigState(owner);
+      if (!cfg || cfg.msgId !== msgId || cfg.snapshot.state !== "open") return;
+
+      const updates = await this.#transport.fetchWebxdcUpdates(msgId, cfg.lastSerial);
+      let maxSerial = cfg.lastSerial;
+
+      for (const u of updates) {
+        if (u.serial > maxSerial) maxSerial = u.serial;
+        // Spec §4: accept at most ONE valid action per snapshot seq until seq + 1 is published.
+        if (cfg.actedSeq >= cfg.snapshot.seq) continue;
+
+        const action = parseIncomingBotConfigAction(u.payload, cfg.snapshot);
+        if (!action) continue;
+
+        // 1. Bridge-owned `revoke_permission` (for `allow_*` permanent rules)
+        if (action.action === "revoke_permission" && isAlwaysAllowPermissionId(action.id)) {
+          const revoked = this.#approvals.revokeByPermissionId(action.id);
+          const notice = revoked ? `Revoked ${revoked.label}` : "Permission already revoked";
+          await this.#publishBotConfigStateUnlocked(cfg.externalInput, {
+            notice,
+            replaceAll: cfg.replaceAll,
+            source: "bridge",
+            lastSerial: maxSerial,
+          });
+          cfg = this.#store.getBotConfigState(owner) ?? cfg;
+          continue;
+        }
+
+        // 2. Bridge-owned settings (`bridge_always_allow`, `bridge_presence`)
+        if (
+          action.action === "set_setting" &&
+          (action.id === "bridge_always_allow" || action.id === "bridge_presence") &&
+          typeof action.value === "boolean"
+        ) {
+          const currentSettings = this.#store.getBridgeSettings();
+          const nextSettings =
+            action.id === "bridge_always_allow"
+              ? { ...currentSettings, alwaysAllowEnabled: action.value }
+              : { ...currentSettings, presenceEnabled: action.value };
+          this.#store.setBridgeSettings(nextSettings);
+          if (action.id === "bridge_presence" && !action.value) {
+            this.#clearPresenceTimers();
+            this.#activePresence = null;
+          }
+          const notice =
+            action.id === "bridge_always_allow"
+              ? `Always allow button ${action.value ? "enabled" : "disabled"}`
+              : `Live activity presence ${action.value ? "enabled" : "disabled"}`;
+          await this.#publishBotConfigStateUnlocked(cfg.externalInput, {
+            notice,
+            replaceAll: cfg.replaceAll,
+            source: "bridge",
+            lastSerial: maxSerial,
+          });
+          cfg = this.#store.getBotConfigState(owner) ?? cfg;
+          continue;
+        }
+
+        // 3. Bridge-owned close when no external snapshot is attached
+        if (action.action === "close" && cfg.externalInput === null) {
+          await this.#handleConfigCloseUnlocked();
+          const closed = this.#store.getBotConfigState(owner);
+          if (closed && closed.msgId === msgId) {
+            this.#store.setBotConfigState({
+              ...closed,
+              lastSerial: Math.max(closed.lastSerial, maxSerial),
+              actedSeq: action.seq,
+            });
+          }
+          return;
+        }
+
+        // 4. External agent action: mark seq acted (1 action per seq), enqueue durably, wake waiter if newly inserted.
+        cfg = { ...cfg, actedSeq: action.seq, lastSerial: Math.max(cfg.lastSerial, maxSerial) };
+        this.#store.setBotConfigState(cfg);
+        const { row, inserted } = this.#store.enqueueConfigAction({
+          actionId: `ca_${msgId}_${u.serial}`,
+          msgId,
+          seq: action.seq,
+          action,
+          now: this.#now(),
+        });
+        if (inserted) {
+          this.#events.emit("config:action", row);
+        }
+      }
+
+      if (maxSerial > cfg.lastSerial) {
+        const latest = this.#store.getBotConfigState(owner);
+        if (latest && latest.msgId === msgId) {
+          this.#store.setBotConfigState({
+            ...latest,
+            lastSerial: Math.max(latest.lastSerial, maxSerial),
+          });
+        }
+      }
+    });
+  }
+
+  async #handleSync(): Promise<SyncResult> {
+    const owner = this.#requireOwner();
+
+    // 1. Rotate .presence.xdc anchor and warm-join the new channel
+    this.#clearPresenceTimers();
+    this.#presenceGen += 1;
+    this.#activePresence = null;
+    this.#lastPresenceSentAt = 0;
+    this.#lastPresenceKey = "";
+    const oldAnchor = this.#store.getRealtimeAnchorMsgId(owner);
+    if (oldAnchor !== null) {
+      this.#advertisedMsgIds.delete(oldAnchor);
+    }
+    this.#store.clearRealtimeAnchor();
+
+    const presenceMsgId = await this.#ensureRealtimeAnchorMsgId();
+    try {
+      const idleBuilt = buildPresenceEvent({ kind: "idle" });
+      if (idleBuilt.ok) {
+        const idleFrame = encodeControlFrame(this.#realtimeSid, this.#realtimeSeq++, idleBuilt.event);
+        await this.#transport.sendRealtimeData(presenceMsgId, idleFrame);
+      }
+      await this.#transport.advertiseRealtime(presenceMsgId);
+      this.#advertisedMsgIds.add(presenceMsgId);
+    } catch {
+      // Normal presence path will retry if Iroh is still warming up.
+    }
+
+    // 2. Re-publish cached .avatar.xdc pack if available
+    let avatarMsgId: number | null = null;
+    if (existsSync(this.#paths.cachedAvatarPackPath)) {
+      try {
+        const res = await this.#handleAvatar({ file: this.#paths.cachedAvatarPackPath });
+        avatarMsgId = res.messageId;
+      } catch {
+        avatarMsgId = null;
+      }
+    }
+
+    // 3. Re-publish fresh silent bot-config card
+    let configMsgId: number | null = null;
+    if (this.#transport.sendBotConfigCard && this.#transport.sendBotConfigUpdate) {
+      configMsgId = await this.#runBotConfigSerialized(async () => {
+        const existing = this.#store.getBotConfigState(owner);
+        const published = await this.#publishBotConfigStateUnlocked(existing?.externalInput ?? null, {
+          newCard: true,
+          replaceAll: existing?.replaceAll ?? false,
+          source: "bridge",
+        });
+        return published.msgId;
+      });
+    }
+
+    return { presenceMsgId, avatarMsgId, configMsgId };
+  }
+
+  async #handleIncomingText(chatId: number, text: string): Promise<void> {
+    const owner = this.#store.getOwner();
+    if (!owner || chatId !== owner.chatId) return;
+    const cmd = text.trim().toLowerCase();
+    if (cmd === "/sync" || cmd === "/start") {
+      await this.#handleSync();
+      await this.#transport.sendText(owner.chatId, "Synced presence, avatar, and settings.");
+    }
   }
 
   async #waitForCard(card: StoredCardRow, waitSeconds: number): Promise<StoredCardRow> {
@@ -795,7 +1552,13 @@ export class WebxdcNativeDaemon {
 
     if (card.status === "answered" && card.outcome?.state === "answered") {
       if (card.kind === "approval") {
-        res.decision = card.outcome.options?.[0] === "approve" ? "approve" : "deny";
+        const chosen = card.outcome.options?.[0];
+        res.decision =
+          chosen === "approve_always"
+            ? "approve_always"
+            : chosen === "approve"
+              ? "approve"
+              : "deny";
       } else if (Array.isArray(card.outcome.answers)) {
         res.answers = card.outcome.answers;
       } else {

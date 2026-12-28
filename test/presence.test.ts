@@ -99,6 +99,47 @@ describe("presence v1 and bot-avatar v1 helpers", () => {
         { cwd: dir },
       );
       assert.equal(validateBotAvatarXdcFile(badPngPath).ok, false);
+
+      // Oversized PNG dimensions (> 512x512) must be rejected.
+      const bigPng = Buffer.from(VALID_PNG);
+      bigPng.writeUInt32BE(513, 16);
+      writeFileSync(join(dir, "idle.png"), bigPng);
+      const bigPngPath = join(dir, "big-png.avatar.xdc");
+      execFileSync(
+        "zip",
+        ["-q", "-X", bigPngPath, "manifest.toml", "index.html", "native.json", "avatar.json", "idle.png", "idle.json", "thinking.json"],
+        { cwd: dir },
+      );
+      assert.equal(validateBotAvatarXdcFile(bigPngPath).ok, false);
+
+      // APNG (PNG with acTL chunk) must be rejected (spec requires static 1-frame PNG).
+      const acTlChunk = Buffer.alloc(20);
+      acTlChunk.writeUInt32BE(8, 0);
+      acTlChunk.write("acTL", 4, "ascii");
+      acTlChunk.writeUInt32BE(2, 8);
+      const apng = Buffer.concat([VALID_PNG.subarray(0, 33), acTlChunk, VALID_PNG.subarray(33)]);
+      writeFileSync(join(dir, "idle.png"), apng);
+      const apngPath = join(dir, "apng.avatar.xdc");
+      execFileSync(
+        "zip",
+        ["-q", "-X", apngPath, "manifest.toml", "index.html", "native.json", "avatar.json", "idle.png", "idle.json", "thinking.json"],
+        { cwd: dir },
+      );
+      assert.equal(validateBotAvatarXdcFile(apngPath).ok, false);
+
+      // Lottie JSON referencing an external URL must be rejected.
+      writeFileSync(join(dir, "idle.png"), VALID_PNG);
+      writeFileSync(
+        join(dir, "idle.json"),
+        JSON.stringify({ v: "5.7.0", fr: 30, ip: 0, op: 30, w: 128, h: 128, assets: [{ id: "a", u: "https://evil.test/", p: "x.png" }], layers: [] }),
+      );
+      const extUrlPath = join(dir, "ext-url.avatar.xdc");
+      execFileSync(
+        "zip",
+        ["-q", "-X", extUrlPath, "manifest.toml", "index.html", "native.json", "avatar.json", "idle.png", "idle.json", "thinking.json"],
+        { cwd: dir },
+      );
+      assert.equal(validateBotAvatarXdcFile(extUrlPath).ok, false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

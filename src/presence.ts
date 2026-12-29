@@ -10,8 +10,10 @@ export const FRAME_TYPE_CONTROL = 0x01;
 export const MAX_AVATAR_JSON_BYTES = 8_192;
 export const MAX_AVATAR_STATES = 8;
 export const MAX_AVATAR_LOTTIE_BYTES = 256 * 1024;
+export const MAX_AVATAR_VIDEO_BYTES = 1_536 * 1024;
 export const MAX_AVATAR_POSTER_BYTES = 512 * 1024;
 export const MAX_AVATAR_ARCHIVE_BYTES = 1024 * 1024;
+export const MAX_AVATAR_VIDEO_ARCHIVE_BYTES = 8 * 1024 * 1024;
 export const MAX_AVATAR_IMAGE_SIDE = 512;
 export const MAX_AVATAR_STATE_FRAMES = 32;
 
@@ -342,6 +344,26 @@ function hasValidPosterSignature(data: Buffer, filename: string): boolean {
   return false;
 }
 
+function hasValidVideoSignature(data: Buffer, filename: string): boolean {
+  if (filename.endsWith(".mov")) {
+    return data.length >= 12 && data.subarray(4, 8).toString("ascii") === "ftyp";
+  }
+  if (filename.endsWith(".webm")) {
+    return (
+      data.length >= 16 &&
+      data[0] === 0x1a &&
+      data[1] === 0x45 &&
+      data[2] === 0xdf &&
+      data[3] === 0xa3
+    );
+  }
+  return false;
+}
+
+function isVideoFilename(name: string): boolean {
+  return name.endsWith(".mov") || name.endsWith(".webm");
+}
+
 function hasValidStatePayload(data: Buffer, filename: string): boolean {
   if (filename.endsWith(".tgs")) {
     if (data.length <= 18 || data[0] !== 0x1f || data[1] !== 0x8b || data[2] !== 0x08) return false;
@@ -368,6 +390,9 @@ function hasValidStatePayload(data: Buffer, filename: string): boolean {
       info.height <= MAX_AVATAR_IMAGE_SIDE
     );
   }
+  if (filename.endsWith(".mov") || filename.endsWith(".webm")) {
+    return hasValidVideoSignature(data, filename);
+  }
   return false;
 }
 
@@ -381,9 +406,12 @@ export interface ValidatedBotAvatarPack {
   readonly filePath: string;
   readonly filename: string;
   readonly rev: number;
+  readonly presentation: "floating" | "circle";
   readonly stateCount: number;
   readonly posterFilename: string;
   readonly posterBytes: Buffer;
+  readonly flatFilename?: string;
+  readonly flatBytes?: Buffer;
 }
 
 export function validateBotAvatarXdcFile(
@@ -393,8 +421,8 @@ export function validateBotAvatarXdcFile(
     return { ok: false, error: `Avatar pack not found: ${filePath}` };
   }
   const st = statSync(filePath);
-  if (!st.isFile() || st.size > MAX_AVATAR_ARCHIVE_BYTES) {
-    return { ok: false, error: "Avatar pack must be a file <= 1 MB" };
+  if (!st.isFile() || st.size > MAX_AVATAR_VIDEO_ARCHIVE_BYTES) {
+    return { ok: false, error: "Avatar pack must be a file <= 8 MB" };
   }
   const buf = readFileSync(filePath);
   const entries = readZipCentralDirectory(buf);
@@ -410,8 +438,8 @@ export function validateBotAvatarXdcFile(
       return { ok: false, error: `Duplicate zip entry: ${e.name}` };
     }
     totalUncompressed += e.uncompressedSize;
-    if (totalUncompressed > MAX_AVATAR_ARCHIVE_BYTES) {
-      return { ok: false, error: "Avatar pack uncompressed size exceeds 1 MB" };
+    if (totalUncompressed > MAX_AVATAR_VIDEO_ARCHIVE_BYTES) {
+      return { ok: false, error: "Avatar pack uncompressed size exceeds 8 MB" };
     }
     byName.set(e.name, e);
   }
@@ -452,6 +480,13 @@ export function validateBotAvatarXdcFile(
   if (avatarJson.v !== 1 || typeof avatarJson.rev !== "number" || !Number.isInteger(avatarJson.rev) || avatarJson.rev < 1) {
     return { ok: false, error: "avatar.json requires v: 1 and integer rev >= 1" };
   }
+  let presentation: "floating" | "circle" = "circle";
+  if (avatarJson.presentation !== undefined) {
+    if (avatarJson.presentation !== "floating" && avatarJson.presentation !== "circle") {
+      return { ok: false, error: "avatar.json presentation must be 'floating' or 'circle'" };
+    }
+    presentation = avatarJson.presentation;
+  }
   if (!isSafeFilename(avatarJson.poster, [".png", ".webp"])) {
     return { ok: false, error: "avatar.json poster must be a .png or .webp filename" };
   }
@@ -464,6 +499,24 @@ export function validateBotAvatarXdcFile(
     return { ok: false, error: "Invalid poster image bytes in avatar pack" };
   }
 
+  let flatFilename: string | undefined;
+  let flatBytes: Buffer | undefined;
+  if (avatarJson.flat !== undefined) {
+    if (!isSafeFilename(avatarJson.flat, [".png", ".webp"])) {
+      return { ok: false, error: "avatar.json flat must be a .png or .webp filename" };
+    }
+    const flatEntry = byName.get(avatarJson.flat);
+    if (!flatEntry || flatEntry.uncompressedSize <= 0 || flatEntry.uncompressedSize > MAX_AVATAR_POSTER_BYTES) {
+      return { ok: false, error: "Missing or oversized flat image in avatar pack" };
+    }
+    const flatData = extractZipEntry(buf, flatEntry, MAX_AVATAR_POSTER_BYTES);
+    if (!flatData || !hasValidPosterSignature(flatData, avatarJson.flat)) {
+      return { ok: false, error: "Invalid flat image bytes in avatar pack" };
+    }
+    flatFilename = avatarJson.flat;
+    flatBytes = flatData;
+  }
+
   const states = avatarJson.states;
   if (!states || typeof states !== "object" || Array.isArray(states)) {
     return { ok: false, error: "avatar.json requires a states object" };
@@ -472,6 +525,8 @@ export function validateBotAvatarXdcFile(
   if (stateEntries.length < 1 || stateEntries.length > MAX_AVATAR_STATES) {
     return { ok: false, error: "avatar.json states must have 1..8 entries" };
   }
+  const stateExts = [".tgs", ".json", ".webp", ".png", ".mov", ".webm"];
+  let hasVideo = false;
   for (const [key, val] of stateEntries) {
     if (!ALLOWED_AVATAR_STATES.has(key)) {
       return { ok: false, error: `Unsupported avatar state: ${key}` };
@@ -480,17 +535,34 @@ export function validateBotAvatarXdcFile(
       return { ok: false, error: `Invalid state entry for ${key}` };
     }
     const rec = val as Record<string, unknown>;
-    if (!isSafeFilename(rec.file, [".tgs", ".json", ".webp", ".png"]) || typeof rec.loop !== "boolean") {
+    if (!isSafeFilename(rec.file, stateExts) || typeof rec.loop !== "boolean") {
       return { ok: false, error: `Invalid file or loop for state ${key}` };
     }
-    const stateFile = byName.get(rec.file);
-    if (!stateFile || stateFile.uncompressedSize <= 0 || stateFile.uncompressedSize > MAX_AVATAR_LOTTIE_BYTES) {
-      return { ok: false, error: `Missing or oversized state file ${rec.file}` };
+    const filesToCheck: string[] = [rec.file];
+    if (rec.fallback !== undefined) {
+      if (!isSafeFilename(rec.fallback, stateExts)) {
+        return { ok: false, error: `Invalid fallback for state ${key}` };
+      }
+      filesToCheck.push(rec.fallback);
     }
-    const stateData = extractZipEntry(buf, stateFile, MAX_AVATAR_LOTTIE_BYTES);
-    if (!stateData || !hasValidStatePayload(stateData, rec.file)) {
-      return { ok: false, error: `Invalid state file contents: ${rec.file}` };
+    for (const f of filesToCheck) {
+      const video = isVideoFilename(f);
+      if (video) hasVideo = true;
+      const maxFileBytes = video ? MAX_AVATAR_VIDEO_BYTES : MAX_AVATAR_LOTTIE_BYTES;
+      const stateFile = byName.get(f);
+      if (!stateFile || stateFile.uncompressedSize <= 0 || stateFile.uncompressedSize > maxFileBytes) {
+        return { ok: false, error: `Missing or oversized state file ${f}` };
+      }
+      const stateData = extractZipEntry(buf, stateFile, maxFileBytes);
+      if (!stateData || !hasValidStatePayload(stateData, f)) {
+        return { ok: false, error: `Invalid state file contents: ${f}` };
+      }
     }
+  }
+
+  const archiveCap = hasVideo ? MAX_AVATAR_VIDEO_ARCHIVE_BYTES : MAX_AVATAR_ARCHIVE_BYTES;
+  if (st.size > archiveCap || totalUncompressed > archiveCap) {
+    return { ok: false, error: `Avatar pack exceeds ${hasVideo ? "8 MB" : "1 MB"} limit` };
   }
 
   const base = basename(filePath);
@@ -501,9 +573,11 @@ export function validateBotAvatarXdcFile(
       filePath,
       filename,
       rev: avatarJson.rev,
+      presentation,
       stateCount: stateEntries.length,
       posterFilename: avatarJson.poster,
       posterBytes: posterData,
+      ...(flatFilename && flatBytes ? { flatFilename, flatBytes } : {}),
     },
   };
 }

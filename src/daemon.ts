@@ -986,15 +986,17 @@ export class WebxdcNativeDaemon {
     } catch {
       // Best-effort avatar pack caching.
     }
-    // Keep the bot's Delta Chat profile photo in sync with the pack's poster for chat lists and fallback clients.
+    // Keep the bot's Delta Chat profile photo in sync with `flat` when present (otherwise `poster`) for fallback clients.
     let selfAvatarSynced = false;
     if (this.#transport.setSelfAvatar) {
       try {
         mkdirSync(this.#paths.tempDir, { recursive: true });
-        const ext = extname(validated.pack.posterFilename) || ".png";
-        const posterPath = join(this.#paths.tempDir, `bot-avatar-poster${ext}`);
-        writeFileSync(posterPath, validated.pack.posterBytes);
-        await this.#transport.setSelfAvatar(posterPath);
+        const selfFilename = validated.pack.flatFilename ?? validated.pack.posterFilename;
+        const selfBytes = validated.pack.flatBytes ?? validated.pack.posterBytes;
+        const ext = extname(selfFilename) || ".png";
+        const avatarPath = join(this.#paths.tempDir, `bot-avatar-self${ext}`);
+        writeFileSync(avatarPath, selfBytes);
+        await this.#transport.setSelfAvatar(avatarPath);
         selfAvatarSynced = true;
       } catch {
         selfAvatarSynced = false;

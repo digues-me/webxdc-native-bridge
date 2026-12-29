@@ -21,7 +21,12 @@ export type PresenceKind =
   | "typing"
   | "recording_voice"
   | "recording_video"
+  | "choosing_sticker"
+  | "choosing_gif"
   | "uploading"
+  | "uploading_photo"
+  | "uploading_video"
+  | "uploading_file"
   | "idle"
   | "thinking"
   | "searching"
@@ -35,7 +40,12 @@ export const VALID_PRESENCE_KINDS = new Set<PresenceKind>([
   "typing",
   "recording_voice",
   "recording_video",
+  "choosing_sticker",
+  "choosing_gif",
   "uploading",
+  "uploading_photo",
+  "uploading_video",
+  "uploading_file",
   "idle",
   "thinking",
   "searching",

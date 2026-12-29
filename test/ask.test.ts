@@ -25,8 +25,8 @@ const FIXTURES_DIR = join(
 describe("ask v1 conformance fixtures", () => {
   const files = readdirSync(FIXTURES_DIR).filter((f) => f.endsWith(".json")).sort();
 
-  it("loads all 11 official fixtures", () => {
-    assert.equal(files.length, 11);
+  it("loads all 12 official fixtures", () => {
+    assert.equal(files.length, 12);
   });
 
   it("ships a valid webxdc-native v1 manifest using the `type` field", () => {

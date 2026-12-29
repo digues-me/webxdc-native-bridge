@@ -63,6 +63,7 @@ export type AskAction = AskActionAnswer | AskActionDismiss;
 
 export declare const MAX_BATCH_QUESTIONS: number;
 export declare const MIN_BATCH_QUESTIONS: number;
+export declare const MAX_DETAILS_CODE_POINTS: number;
 export declare const MAX_SINGLE_TEXT_CODE_POINTS: number;
 export declare const MAX_BATCH_TEXT_CODE_POINTS: number;
 

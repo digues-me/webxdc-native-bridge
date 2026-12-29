@@ -10,6 +10,7 @@ const VALID_STYLES = new Set(["default", "primary", "destructive"]);
 
 export const MAX_BATCH_QUESTIONS = 4;
 export const MIN_BATCH_QUESTIONS = 2;
+export const MAX_DETAILS_CODE_POINTS = 4000;
 export const MAX_SINGLE_TEXT_CODE_POINTS = 500;
 export const MAX_BATCH_TEXT_CODE_POINTS = 200;
 
@@ -97,7 +98,7 @@ function parseBatchQuestion(rawQ, seenQuestionIds) {
   const prompt = sanitizeText(rawQ.prompt, { maxCodePoints: 500, multiline: true });
   if (prompt === null) return null;
 
-  const details = parseOptionalText(rawQ.details, { maxCodePoints: 500, multiline: true });
+  const details = parseOptionalText(rawQ.details, { maxCodePoints: MAX_DETAILS_CODE_POINTS, multiline: true });
   if (!details.ok) return null;
 
   const selection = isAbsent(rawQ.selection) ? "single" : rawQ.selection;
@@ -229,7 +230,7 @@ export function validateSnapshot(payload) {
   const prompt = sanitizeText(payload.prompt, { maxCodePoints: 500, multiline: true });
   if (prompt === null) return null;
 
-  const details = parseOptionalText(payload.details, { maxCodePoints: 500, multiline: true });
+  const details = parseOptionalText(payload.details, { maxCodePoints: MAX_DETAILS_CODE_POINTS, multiline: true });
   if (!details.ok) return null;
 
   const allowFreeText = isAbsent(payload.allowFreeText) ? false : payload.allowFreeText;

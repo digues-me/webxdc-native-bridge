@@ -242,7 +242,7 @@ export async function evaluateApprovalHook(
     const idempotencyKey = toolUseId ? `hook:${sessionId}:${toolUseId}` : undefined;
 
     let detailsText = safeArgs;
-    if (codePointLength(safeArgs) > 500) {
+    if (codePointLength(safeArgs) > 4000 || Buffer.byteLength(safeArgs, "utf8") > 6500) {
       // Deterministic ref when idempotencyKey is set so retries produce identical card details.
       const ref = idempotencyKey
         ? createHash("sha256").update(idempotencyKey).digest("hex").slice(0, 6).toUpperCase()

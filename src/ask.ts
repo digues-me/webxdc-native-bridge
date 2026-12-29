@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   MAX_BATCH_TEXT_CODE_POINTS,
+  MAX_DETAILS_CODE_POINTS,
   reduceAskUpdates,
   sanitizeText,
   validateAction,
@@ -18,6 +19,7 @@ import {
 
 export {
   MAX_BATCH_TEXT_CODE_POINTS,
+  MAX_DETAILS_CODE_POINTS,
   reduceAskUpdates,
   sanitizeText,
   validateAction,
@@ -329,8 +331,12 @@ export function buildOpenApprovalSnapshot(
   if (codePointLength(input.prompt.trim()) > 500) {
     return { ok: false, reason: "prompt_too_long", error: "Approval prompt exceeds 500 code points" };
   }
-  if (codePointLength(input.details.trim()) > 500) {
-    return { ok: false, reason: "details_too_long", error: "Approval details exceed 500 code points" };
+  if (codePointLength(input.details.trim()) > MAX_DETAILS_CODE_POINTS) {
+    return {
+      ok: false,
+      reason: "details_too_long",
+      error: `Approval details exceed ${MAX_DETAILS_CODE_POINTS} code points`,
+    };
   }
 
   const options: Array<{ id: string; label: string; style: AskOptionStyle }> = [
@@ -357,6 +363,14 @@ export function buildOpenApprovalSnapshot(
   const snapshot = validateSnapshot(raw);
   if (!snapshot) {
     return { ok: false, reason: "invalid", error: "Invalid approval snapshot" };
+  }
+  const sizeCheck = checkWorstCaseEnvelopeBytes(snapshot);
+  if (!sizeCheck.ok) {
+    return {
+      ok: false,
+      reason: "details_too_long",
+      error: `Approval card worst-case update exceeds ${MAX_UPDATE_BYTES} UTF-8 bytes (${sizeCheck.bytes} bytes)`,
+    };
   }
   return { ok: true, snapshot };
 }

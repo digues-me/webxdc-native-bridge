@@ -29,7 +29,7 @@ const TOOLS = [
         title: { type: "string", description: "Short card title (1-80 chars)" },
         origin: { type: "string", description: "Optional project/agent label shown in card title" },
         prompt: { type: "string", description: "Single-question prompt (1-500 chars; omit when using questions[])" },
-        details: { type: "string", description: "Optional context for single-question card (1-500 chars)" },
+        details: { type: "string", description: "Optional context for single-question card (1-4000 chars)" },
         selection: { type: "string", enum: ["single", "multiple"] },
         options: {
           type: "array",
@@ -91,7 +91,7 @@ const TOOLS = [
         title: { type: "string", description: "Short action title (1-80 chars)" },
         origin: { type: "string", description: "Optional project/agent label" },
         prompt: { type: "string", description: "Clear question (1-500 chars)" },
-        details: { type: "string", description: "Exact parameters/preview to approve (1-500 chars; no secrets)" },
+        details: { type: "string", description: "Exact parameters/preview to approve (1-4000 chars; no secrets)" },
         approveLabel: { type: "string" },
         denyLabel: { type: "string" },
         waitSeconds: { type: "number", description: "Seconds to wait (default 50)" },

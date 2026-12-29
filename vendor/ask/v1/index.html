@@ -49,16 +49,53 @@
   h1 { font-size: 17px; margin: 0; overflow-wrap: anywhere; }
   h2 { font-size: 15px; margin: 0; overflow-wrap: anywhere; }
   .prompt { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .details {
-    margin: 0;
-    padding: 10px 12px;
+  .details-wrap {
     border-radius: 10px;
     background: var(--surface);
+    padding: 10px 12px;
+  }
+  .details {
+    margin: 0;
     color: var(--muted);
     font-size: 13px;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
+  .details.clamped {
+    display: -webkit-box;
+    -webkit-line-clamp: 4;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .details-toggle, .compact-toggle, .cancel-btn {
+    border: 0;
+    background: transparent;
+    color: var(--primary);
+    font: 600 13px/1.3 inherit;
+    padding: 4px 0 0;
+    cursor: pointer;
+    text-align: left;
+  }
+  .cancel-btn {
+    color: var(--muted);
+    font-weight: 500;
+    padding: 6px 8px;
+    align-self: center;
+  }
+  .compact-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .compact-outcome {
+    margin: 0;
+    font-size: 14px;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  .compact-outcome.destructive { color: var(--danger); }
+  .compact-outcome.positive { color: var(--primary); }
   .options { display: flex; flex-direction: column; gap: 8px; }
   button.opt {
     text-align: left;
@@ -133,6 +170,47 @@ const multiSelected = new Set();
 let singleFreeText = "";
 let batchPage = 0;
 const batchDrafts = new Map(); // questionId -> { options: Set<string>, text: string }
+const expandedDetails = new Set();
+let resolvedCardExpanded = false;
+
+function isLongDetails(text) {
+  return text.length > 180 || text.split("\n").length > 4;
+}
+
+function createDetailsBlock(text, key) {
+  const wrap = document.createElement("div");
+  wrap.className = "details-wrap";
+  const detailsEl = document.createElement("p");
+  const collapsible = isLongDetails(text);
+  const expanded = expandedDetails.has(key);
+  detailsEl.className = collapsible && !expanded ? "details clamped" : "details";
+  detailsEl.textContent = text;
+  wrap.appendChild(detailsEl);
+  if (collapsible) {
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "details-toggle";
+    toggle.textContent = expanded ? "Collapse" : "Expand";
+    toggle.addEventListener("click", () => {
+      if (expandedDetails.has(key)) expandedDetails.delete(key);
+      else expandedDetails.add(key);
+      render();
+    });
+    wrap.appendChild(toggle);
+  }
+  return wrap;
+}
+
+function createCancelButton() {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "cancel-btn";
+  btn.textContent = "Cancel";
+  btn.addEventListener("click", () => {
+    sendAction({ action: "dismiss" }, "Dismissed");
+  });
+  return btn;
+}
 
 function resetDraftForSeq(seq) {
   if (draftSeq === seq) return;
@@ -238,10 +316,7 @@ function renderBatch(snapshot, pendingAction) {
   app.appendChild(promptEl);
 
   if (q.details) {
-    const detailsEl = document.createElement("p");
-    detailsEl.className = "details";
-    detailsEl.textContent = q.details;
-    app.appendChild(detailsEl);
+    app.appendChild(createDetailsBlock(q.details, `q:${q.id}`));
   }
 
   const list = document.createElement("div");
@@ -362,6 +437,48 @@ function renderBatch(snapshot, pendingAction) {
 
   pager.append(nav, actionBtn);
   app.appendChild(pager);
+  app.appendChild(createCancelButton());
+}
+
+function summarizeSingleOutcome(snapshot, pendingAction) {
+  if (pendingAction?.action === "dismiss" || snapshot.state === "cancelled") {
+    return { text: "Cancelled", tone: "muted" };
+  }
+  if (snapshot.state === "expired") {
+    return { text: "Expired", tone: "muted" };
+  }
+  const chosenIds = snapshot.answer?.options ?? pendingAction?.options ?? [];
+  const chosenOpts = chosenIds
+    .map((id) => snapshot.options.find((o) => o.id === id))
+    .filter(Boolean);
+  const labels = chosenOpts.map((o) => o.label).join(", ");
+  const freeText = snapshot.answer?.text ?? pendingAction?.text ?? "";
+  const parts = [labels, freeText].filter(Boolean);
+  const tone = chosenOpts.length === 1 && chosenOpts[0].style === "destructive" ? "destructive" : "positive";
+  return { text: parts.join(" — ") || "Answered", tone };
+}
+
+function renderResolvedCompactSingle(snapshot, pendingAction) {
+  const header = document.createElement("div");
+  header.className = "compact-header";
+  const heading = document.createElement("h1");
+  heading.textContent = snapshot.title || snapshot.prompt;
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "compact-toggle";
+  toggle.textContent = "Expand";
+  toggle.addEventListener("click", () => {
+    resolvedCardExpanded = true;
+    render();
+  });
+  header.append(heading, toggle);
+  app.appendChild(header);
+
+  const outcome = summarizeSingleOutcome(snapshot, pendingAction);
+  const p = document.createElement("p");
+  p.className = `compact-outcome ${outcome.tone}`;
+  p.textContent = outcome.text;
+  app.appendChild(p);
 }
 
 function render() {
@@ -383,10 +500,44 @@ function render() {
     return;
   }
 
+  const isResolved = snapshot.state !== "open" || pendingAction !== null;
+  if (isResolved && !resolvedCardExpanded) {
+    renderResolvedCompactSingle(snapshot, pendingAction);
+    return;
+  }
+
   if (snapshot.title) {
+    const header = document.createElement("div");
+    header.className = "compact-header";
     const h1 = document.createElement("h1");
     h1.textContent = snapshot.title;
-    app.appendChild(h1);
+    header.appendChild(h1);
+    if (isResolved) {
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "compact-toggle";
+      toggle.textContent = "Collapse";
+      toggle.addEventListener("click", () => {
+        resolvedCardExpanded = false;
+        render();
+      });
+      header.appendChild(toggle);
+    }
+    app.appendChild(header);
+  } else if (isResolved) {
+    const header = document.createElement("div");
+    header.className = "compact-header";
+    const spacer = document.createElement("span");
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "compact-toggle";
+    toggle.textContent = "Collapse";
+    toggle.addEventListener("click", () => {
+      resolvedCardExpanded = false;
+      render();
+    });
+    header.append(spacer, toggle);
+    app.appendChild(header);
   }
 
   const promptEl = document.createElement("p");
@@ -395,10 +546,7 @@ function render() {
   app.appendChild(promptEl);
 
   if (snapshot.details) {
-    const detailsEl = document.createElement("p");
-    detailsEl.className = "details";
-    detailsEl.textContent = snapshot.details;
-    app.appendChild(detailsEl);
+    app.appendChild(createDetailsBlock(snapshot.details, "root"));
   }
 
   const disabled = snapshot.state !== "open" || pendingAction !== null;
@@ -482,6 +630,10 @@ function render() {
       sendAction(action, "Answered");
     });
     app.appendChild(form);
+  }
+
+  if (!disabled && snapshot.kind !== "approval") {
+    app.appendChild(createCancelButton());
   }
 
   const statusText =

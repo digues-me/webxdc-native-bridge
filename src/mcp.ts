@@ -218,6 +218,120 @@ const TOOLS = [
     },
   },
   {
+    name: "owner_task_start",
+    description:
+      "Start a live webxdc-native assistant-task v1 progress card (seq=1) for a background job. The user can tap Stop when canStop is true.",
+    inputSchema: {
+      type: "object",
+      required: ["title"],
+      properties: {
+        title: { type: "string", description: "Single-line task title (1-80 chars)" },
+        state: { type: "string", enum: ["running", "waiting"], description: "Initial state (default running)" },
+        statusLine: { type: "string", description: "Optional single-line status (1-160 chars)" },
+        phrases: {
+          type: "array",
+          description: "Optional 1-8 rotating status phrases (1-160 chars each)",
+          items: { type: "string" },
+        },
+        progress: { type: "number", description: "Optional finite progress 0.0..1.0" },
+        canStop: { type: "boolean", description: "Whether to show the Stop button (default false)" },
+        steps: {
+          type: "array",
+          description: "Optional 1-12 task steps {id, label, state}",
+          items: {
+            type: "object",
+            required: ["id", "label", "state"],
+            properties: {
+              id: { type: "string" },
+              label: { type: "string" },
+              state: { type: "string", enum: ["pending", "running", "done", "failed", "skipped"] },
+            },
+          },
+        },
+      },
+    },
+  },
+  {
+    name: "owner_task_update",
+    description:
+      "Publish a persistent checkpoint or terminal snapshot (done, stopped, failed) for an active assistant-task v1 card.",
+    inputSchema: {
+      type: "object",
+      required: ["taskId"],
+      properties: {
+        taskId: { type: "string", description: "Task id returned by owner_task_start" },
+        state: { type: "string", enum: ["running", "waiting", "done", "stopped", "failed"] },
+        title: { type: "string", description: "Optional updated title (1-80 chars)" },
+        statusLine: { type: ["string", "null"], description: "Updated statusLine or null to clear" },
+        phrases: {
+          type: ["array", "null"],
+          description: "Updated phrases (1-8) or null to clear",
+          items: { type: "string" },
+        },
+        progress: { type: ["number", "null"], description: "Updated progress 0.0..1.0 or null to clear" },
+        canStop: { type: "boolean" },
+        steps: {
+          type: ["array", "null"],
+          description: "Updated steps (1-12) or null to clear",
+          items: {
+            type: "object",
+            required: ["id", "label", "state"],
+            properties: {
+              id: { type: "string" },
+              label: { type: "string" },
+              state: { type: "string", enum: ["pending", "running", "done", "failed", "skipped"] },
+            },
+          },
+        },
+        resultSummary: { type: ["string", "null"], description: "Optional summary (1-500 chars, multiline allowed)" },
+        notify: { type: "boolean", description: "Optional push notification flag (default false for updates)" },
+      },
+    },
+  },
+  {
+    name: "owner_task_tick",
+    description:
+      "Send an ephemeral assistant-task v1 task_tick frame over webxdc_realtime (statusLine, phrases, progress) without adding persistent IMAP traffic.",
+    inputSchema: {
+      type: "object",
+      required: ["taskId"],
+      properties: {
+        taskId: { type: "string", description: "Task id returned by owner_task_start" },
+        statusLine: { type: "string", description: "Updated single-line status (1-160 chars)" },
+        phrases: {
+          type: "array",
+          description: "Updated 1-8 rotating status phrases",
+          items: { type: "string" },
+        },
+        progress: { type: "number", description: "Updated finite progress 0.0..1.0" },
+      },
+    },
+  },
+  {
+    name: "owner_task_get",
+    description: "Inspect the current snapshot and stopRequested state of an assistant-task v1 card.",
+    inputSchema: {
+      type: "object",
+      required: ["taskId"],
+      properties: {
+        taskId: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "owner_task_wait_stop",
+    description:
+      "Wait for the owner to tap Stop on an active assistant-task v1 card (or return immediately if stop was already requested or the task is terminal).",
+    inputSchema: {
+      type: "object",
+      required: ["taskId"],
+      properties: {
+        taskId: { type: "string" },
+        waitSeconds: { type: "number", description: "Seconds to wait before returning {status:'pending'} (default 50)" },
+      },
+    },
+  },
+  {
     name: "owner_sync",
     description:
       "Rotate the silent .presence.xdc realtime anchor, re-publish the cached .avatar.xdc pack if present, and refresh the silent bot-config v1 card.",
@@ -268,6 +382,16 @@ export async function startMcpStdioServer(client: DaemonClient): Promise<void> {
         result = await client.call("config_wait", { waitSeconds }, { timeoutMs });
       } else if (name === "owner_config_close") {
         result = await client.call("config_close", {}, { timeoutMs: 15_000 });
+      } else if (name === "owner_task_start") {
+        result = await client.call("task_start", args, { timeoutMs: 20_000 });
+      } else if (name === "owner_task_update") {
+        result = await client.call("task_update", args, { timeoutMs: 20_000 });
+      } else if (name === "owner_task_tick") {
+        result = await client.call("task_tick", args, { timeoutMs: 15_000 });
+      } else if (name === "owner_task_get") {
+        result = await client.call("task_get", args, { timeoutMs: 10_000 });
+      } else if (name === "owner_task_wait_stop") {
+        result = await client.call("task_wait_stop", { ...args, waitSeconds }, { timeoutMs });
       } else if (name === "owner_sync") {
         result = await client.call("sync", {}, { timeoutMs: 30_000 });
       } else {

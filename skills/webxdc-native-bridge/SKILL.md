@@ -3,8 +3,9 @@ name: webxdc-native-bridge
 description: >-
   Talk to the paired human owner over encrypted 1:1 Delta Chat using
   webxdc-native v1 primitives (ask cards, approvals with Always allow, live
-  presence, bot-avatar packs, silent bot-config cards, and /sync anchor
-  recovery) through the local webxdc-native-bridge CLI
+  presence, bot-avatar packs, silent bot-config cards, live assistant-task
+  progress cards, and /sync anchor recovery) through the local
+  webxdc-native-bridge CLI
 ---
 
 # webxdc-native-bridge
@@ -95,4 +96,20 @@ inspect or revoke `Always allow` permissions, or re-sync anchors (`/sync`):
 webxdc-native-bridge approvals list
 webxdc-native-bridge approvals revoke --target "Bash: git status"
 webxdc-native-bridge sync
+```
+
+track a background job with a live `assistant-task` v1 card (persistent checkpoints via `task update`/`done`/`fail`/`stop`, ephemeral realtime ticks via `task tick`, and user stop polling via `task wait-stop`):
+```bash
+webxdc-native-bridge task start --json '{
+  "title": "Review webclient login",
+  "statusLine": "Checking network logs",
+  "canStop": true,
+  "steps": [
+    {"id": "s1", "label": "Inspect logs", "state": "running"},
+    {"id": "s2", "label": "Run tests", "state": "pending"}
+  ]
+}'
+webxdc-native-bridge task tick --task t_1234... --status "Tracing session cookies" --progress 0.45
+webxdc-native-bridge task wait-stop --task t_1234... --wait 30
+webxdc-native-bridge task done --task t_1234... --status "Completed" --result "All login checks passed" --notify
 ```

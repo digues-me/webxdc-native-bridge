@@ -16,6 +16,13 @@ import {
   type TerminalOutcome,
 } from "./ask.ts";
 import {
+  buildAssistantTaskSnapshot,
+  buildAssistantTaskTick,
+  isAssistantTaskTerminalState,
+  parseIncomingAssistantTaskStopAction,
+  type AssistantTaskSnapshotInput,
+} from "./assistant-task.ts";
+import {
   fitBotConfigSnapshot,
   parseIncomingBotConfigAction,
   type BotConfigCommand,
@@ -56,9 +63,23 @@ import type {
   SendParams,
   StatusResult,
   SyncResult,
+  TaskGetParams,
+  TaskResult,
+  TaskStartParams,
+  TaskTickParams,
+  TaskTickResult,
+  TaskUpdateParams,
+  TaskWaitStopParams,
+  TaskWaitStopResult,
   WaitParams,
 } from "./protocol.ts";
-import { CardStore, type StoredBotConfigState, type StoredCardRow, type StoredConfigActionRow } from "./store.ts";
+import {
+  CardStore,
+  type StoredBotConfigState,
+  type StoredCardRow,
+  type StoredConfigActionRow,
+  type StoredTaskRow,
+} from "./store.ts";
 
 export interface DaemonOptions {
   readonly paths: DaemonPaths;
@@ -88,7 +109,9 @@ export class WebxdcNativeDaemon {
   readonly #syncWaitMs: number;
   readonly #sweepIntervalMs: number;
   readonly #cardLastSerial = new Map<number, number>();
+  readonly #lastTaskTickFrame = new Map<number, Uint8Array>();
   #botConfigQueue: Promise<unknown> = Promise.resolve();
+  #taskQueue: Promise<unknown> = Promise.resolve();
   #server: Server | null = null;
   #sweepTimer: NodeJS.Timeout | null = null;
   #closed = false;
@@ -146,13 +169,22 @@ export class WebxdcNativeDaemon {
     // 2. Purge any orphaned card intents left behind by a crash before send completed.
     this.#store.purgeOrphanedIntents();
 
-    // 3. Re-read updates for all open cards and live bot-config card to capture offline owner responses.
+    // 3. Re-read updates for all open cards, active tasks, and live bot-config card to capture offline owner responses.
     for (const card of this.#store.getOpenCards()) {
       if (card.msgId !== null) {
         try {
           await this.processUpdatesForMsg(card.msgId);
         } catch {
           // Continue startup even if one message fails to fetch.
+        }
+      }
+    }
+    for (const task of this.#store.getActiveTasks()) {
+      if (task.msgId !== null) {
+        try {
+          await this.#processTaskUpdates(task.msgId);
+        } catch {
+          // Continue startup even if one task fails to fetch.
         }
       }
     }
@@ -243,6 +275,12 @@ export class WebxdcNativeDaemon {
         await this.#processBotConfigUpdates(msgId);
         return;
       }
+    }
+
+    const task = this.#store.getTaskByMsgId(msgId);
+    if (task) {
+      await this.#processTaskUpdates(msgId);
+      return;
     }
 
     const card = this.#store.getCardByMsgId(msgId);
@@ -457,6 +495,7 @@ export class WebxdcNativeDaemon {
           ownerPaired: owner !== null,
           ownerDisplayName: owner?.displayName,
           openCards: this.#store.getOpenCards().length,
+          activeTasks: this.#store.getActiveTasks().length,
           configMsgId: cfg && cfg.snapshot.state === "open" ? cfg.msgId : null,
           pendingConfigActions: this.#store.countPendingConfigActions(),
           alwaysAllowCount: this.#approvals.list().length,
@@ -575,6 +614,26 @@ export class WebxdcNativeDaemon {
         }
         const res: ApprovalsClearResult = { cleared };
         return res;
+      }
+
+      case "task_start": {
+        return this.#handleTaskStart(params as unknown as TaskStartParams);
+      }
+
+      case "task_update": {
+        return this.#handleTaskUpdate(params as unknown as TaskUpdateParams);
+      }
+
+      case "task_tick": {
+        return this.#handleTaskTick(params as unknown as TaskTickParams);
+      }
+
+      case "task_get": {
+        return this.#handleTaskGet(params as unknown as TaskGetParams);
+      }
+
+      case "task_wait_stop": {
+        return this.#handleTaskWaitStop(params as unknown as TaskWaitStopParams);
       }
 
       case "sync": {
@@ -808,8 +867,14 @@ export class WebxdcNativeDaemon {
 
   #handleRealtimeAdvertisement(msgId: number): void {
     const active = this.#activePresence;
-    if (!active || active.msgId !== msgId) return;
-    this.#scheduleRetransmitBurst(active.msgId, active.frame, this.#presenceGen, [500, 1_500, 3_000]);
+    if (active && active.msgId === msgId) {
+      this.#scheduleRetransmitBurst(active.msgId, active.frame, this.#presenceGen, [500, 1_500, 3_000]);
+      return;
+    }
+    const taskFrame = this.#lastTaskTickFrame.get(msgId);
+    if (taskFrame && !this.#closed) {
+      void this.#transport.sendRealtimeData(msgId, taskFrame).catch(() => {});
+    }
   }
 
   #warmJoinPersistedAnchor(): void {
@@ -1445,6 +1510,271 @@ export class WebxdcNativeDaemon {
             lastSerial: Math.max(latest.lastSerial, maxSerial),
           });
         }
+      }
+    });
+  }
+
+  #runTaskSerialized<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.#taskQueue.then(fn, fn);
+    this.#taskQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  #formatTaskResult(task: StoredTaskRow): TaskResult {
+    return {
+      taskId: task.taskId,
+      msgId: task.msgId ?? 0,
+      snapshot: task.snapshot,
+      stopRequested: task.stopRequested,
+      ...(task.stopRequestedAt !== null
+        ? { stopRequestedAt: new Date(task.stopRequestedAt).toISOString() }
+        : {}),
+    };
+  }
+
+  async #handleTaskStart(params: TaskStartParams): Promise<TaskResult> {
+    return this.#runTaskSerialized(async () => {
+      const owner = this.#requireOwner();
+      if (!this.#transport.sendAssistantTaskCard) {
+        throw new Error("Transport does not support assistant-task v1");
+      }
+      const initialState = params.state ?? "running";
+      if (initialState !== "running" && initialState !== "waiting") {
+        throw new Error(`Initial task state must be "running" or "waiting", got "${String(initialState)}"`);
+      }
+      const built = buildAssistantTaskSnapshot(1, {
+        title: params.title,
+        state: initialState,
+        statusLine: params.statusLine,
+        phrases: params.phrases,
+        progress: params.progress,
+        canStop: params.canStop ?? false,
+        steps: params.steps,
+      });
+      if (!built.ok) throw new Error(built.error);
+
+      const now = this.#now();
+      const taskId = `t_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+      this.#store.createTaskIntent({
+        taskId,
+        chatId: owner.chatId,
+        openSnapshot: built.snapshot,
+        now,
+      });
+
+      let stored: StoredTaskRow;
+      try {
+        const msgId = await this.#transport.sendAssistantTaskCard(owner.chatId, taskId, built.snapshot);
+        stored = this.#store.attachTaskMsgId(taskId, msgId, this.#now());
+      } catch (err) {
+        this.#store.deleteUnsentTaskIntent(taskId);
+        throw err;
+      }
+
+      return this.#formatTaskResult(stored);
+    });
+  }
+
+  async #handleTaskUpdate(params: TaskUpdateParams): Promise<TaskResult> {
+    return this.#runTaskSerialized(async () => {
+      const owner = this.#requireOwner();
+      if (!this.#transport.sendAssistantTaskUpdate) {
+        throw new Error("Transport does not support assistant-task v1");
+      }
+      if (typeof params.taskId !== "string" || !params.taskId) {
+        throw new Error("taskId is required");
+      }
+      const task = this.#store.getTask(params.taskId);
+      if (!task || task.msgId === null) {
+        throw new Error(`Unknown taskId: ${params.taskId}`);
+      }
+      if (task.chatId !== owner.chatId) {
+        throw new Error(`Unknown taskId: ${params.taskId}`);
+      }
+      if (isAssistantTaskTerminalState(task.snapshot.state)) {
+        throw new Error(`Task ${task.taskId} is already in terminal state "${task.snapshot.state}"`);
+      }
+
+      const nextState = params.state ?? task.snapshot.state;
+      const isTerminal = isAssistantTaskTerminalState(nextState);
+      const nextInput: AssistantTaskSnapshotInput = {
+        title: params.title !== undefined ? params.title : task.snapshot.title,
+        state: nextState,
+        statusLine: params.statusLine !== undefined ? params.statusLine : task.snapshot.statusLine,
+        phrases: params.phrases !== undefined ? params.phrases : task.snapshot.phrases,
+        progress: params.progress !== undefined ? params.progress : task.snapshot.progress,
+        canStop: params.canStop !== undefined ? params.canStop : isTerminal ? false : task.snapshot.canStop,
+        steps: params.steps !== undefined ? params.steps : task.snapshot.steps,
+        resultSummary:
+          params.resultSummary !== undefined ? params.resultSummary : task.snapshot.resultSummary,
+      };
+
+      const built = buildAssistantTaskSnapshot(task.snapshot.seq + 1, nextInput);
+      if (!built.ok) throw new Error(built.error);
+
+      await this.#transport.sendAssistantTaskUpdate(owner.chatId, task.msgId, built.snapshot, {
+        notify: params.notify ?? false,
+      });
+
+      const updated = this.#store.updateTaskSnapshot(task.taskId, built.snapshot, this.#now());
+      const finalTask = updated ?? task;
+      if (isTerminal) {
+        this.#lastTaskTickFrame.delete(task.msgId);
+        this.#advertisedMsgIds.delete(task.msgId);
+        this.#events.emit(`task:${task.taskId}`, finalTask);
+      }
+      return this.#formatTaskResult(finalTask);
+    });
+  }
+
+  async #handleTaskTick(params: TaskTickParams): Promise<TaskTickResult> {
+    const owner = this.#requireOwner();
+    if (typeof params.taskId !== "string" || !params.taskId) {
+      throw new Error("taskId is required");
+    }
+    const task = this.#store.getTask(params.taskId);
+    if (!task || task.msgId === null || task.chatId !== owner.chatId) {
+      throw new Error(`Unknown taskId: ${params.taskId}`);
+    }
+    if (isAssistantTaskTerminalState(task.snapshot.state)) {
+      throw new Error(`Task ${task.taskId} is already in terminal state "${task.snapshot.state}"`);
+    }
+
+    const built = buildAssistantTaskTick({
+      seq: task.snapshot.seq,
+      statusLine: params.statusLine,
+      phrases: params.phrases,
+      progress: params.progress,
+    });
+    if (!built.ok) throw new Error(built.error);
+
+    if (!this.#advertisedMsgIds.has(task.msgId)) {
+      await this.#transport.advertiseRealtime(task.msgId);
+      this.#advertisedMsgIds.add(task.msgId);
+    }
+
+    const frame = encodeControlFrame(this.#realtimeSid, this.#realtimeSeq++, built.tick);
+    await this.#transport.sendRealtimeData(task.msgId, frame);
+    this.#lastTaskTickFrame.set(task.msgId, frame);
+
+    return {
+      sent: true,
+      taskId: task.taskId,
+      msgId: task.msgId,
+      tick: built.tick,
+    };
+  }
+
+  #handleTaskGet(params: TaskGetParams): TaskResult {
+    const owner = this.#requireOwner();
+    if (typeof params.taskId !== "string" || !params.taskId) {
+      throw new Error("taskId is required");
+    }
+    const task = this.#store.getTask(params.taskId);
+    if (!task || task.msgId === null || task.chatId !== owner.chatId) {
+      throw new Error(`Unknown taskId: ${params.taskId}`);
+    }
+    return this.#formatTaskResult(task);
+  }
+
+  async #handleTaskWaitStop(params: TaskWaitStopParams): Promise<TaskWaitStopResult> {
+    const owner = this.#requireOwner();
+    if (typeof params.taskId !== "string" || !params.taskId) {
+      throw new Error("taskId is required");
+    }
+    const task = this.#store.getTask(params.taskId);
+    if (!task || task.msgId === null || task.chatId !== owner.chatId) {
+      throw new Error(`Unknown taskId: ${params.taskId}`);
+    }
+
+    const formatWait = (row: StoredTaskRow): TaskWaitStopResult => {
+      const status: TaskWaitStopResult["status"] = row.stopRequested
+        ? "stop_requested"
+        : isAssistantTaskTerminalState(row.snapshot.state)
+          ? "terminal"
+          : "pending";
+      return {
+        taskId: row.taskId,
+        msgId: row.msgId ?? 0,
+        status,
+        state: row.snapshot.state,
+        stopRequested: row.stopRequested,
+        ...(row.stopRequestedAt !== null
+          ? { stopRequestedAt: new Date(row.stopRequestedAt).toISOString() }
+          : {}),
+      };
+    };
+
+    if (task.stopRequested || isAssistantTaskTerminalState(task.snapshot.state)) {
+      return formatWait(task);
+    }
+
+    const rawWait = params.waitSeconds ?? 50;
+    const waitSeconds = Number.isFinite(rawWait) ? Math.max(0, Math.min(3_600, rawWait)) : 50;
+    if (waitSeconds <= 0) {
+      return formatWait(task);
+    }
+
+    return new Promise<TaskWaitStopResult>((resolve) => {
+      const eventName = `task:${task.taskId}`;
+      let settled = false;
+      const finish = (row: StoredTaskRow) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        this.#events.off(eventName, onUpdate);
+        resolve(formatWait(row));
+      };
+      const onUpdate = (updated: StoredTaskRow) => {
+        if (updated.stopRequested || isAssistantTaskTerminalState(updated.snapshot.state)) {
+          finish(updated);
+        }
+      };
+      const timer = setTimeout(() => {
+        finish(this.#store.getTask(task.taskId) ?? task);
+      }, waitSeconds * 1000);
+
+      this.#events.on(eventName, onUpdate);
+
+      const latest = this.#store.getTask(task.taskId) ?? task;
+      if (latest.stopRequested || isAssistantTaskTerminalState(latest.snapshot.state)) {
+        finish(latest);
+      }
+    });
+  }
+
+  async #processTaskUpdates(msgId: number): Promise<void> {
+    return this.#runTaskSerialized(async () => {
+      const owner = this.#store.getOwner();
+      if (!owner) return;
+      const task = this.#store.getTaskByMsgId(msgId);
+      if (!task || task.chatId !== owner.chatId) return;
+      if (isAssistantTaskTerminalState(task.snapshot.state)) return;
+
+      const updates = await this.#transport.fetchWebxdcUpdates(msgId, task.lastSerial);
+      let maxSerial = task.lastSerial;
+
+      for (const u of updates) {
+        if (u.serial > maxSerial) maxSerial = u.serial;
+        const stopAction = parseIncomingAssistantTaskStopAction(u.payload, task.snapshot);
+        if (!stopAction) continue;
+
+        const { transitioned, task: updated } = this.#store.recordTaskStopRequested(
+          task.taskId,
+          maxSerial,
+          this.#now(),
+        );
+        if (transitioned && updated) {
+          this.#events.emit(`task:${task.taskId}`, updated);
+        }
+        return;
+      }
+
+      if (maxSerial > task.lastSerial) {
+        this.#store.updateTaskLastSerial(task.taskId, maxSerial);
       }
     });
   }

@@ -39,6 +39,12 @@ Usage:
   webxdc-native-bridge config get [--data-dir <dir>]
   webxdc-native-bridge config wait [--wait <seconds>] [--data-dir <dir>]
   webxdc-native-bridge config close [--data-dir <dir>]
+  webxdc-native-bridge task start --json <json> [--data-dir <dir>]
+  webxdc-native-bridge task update --task <taskId> --json <json> [--data-dir <dir>]
+  webxdc-native-bridge task tick --task <taskId> [--status <text>] [--progress <0..1>] [--json <json>] [--data-dir <dir>]
+  webxdc-native-bridge task get --task <taskId> [--data-dir <dir>]
+  webxdc-native-bridge task wait-stop --task <taskId> [--wait <seconds>] [--no-wait] [--data-dir <dir>]
+  webxdc-native-bridge task done|fail|stop --task <taskId> [--status <text>] [--result <summary>] [--notify] [--data-dir <dir>]
   webxdc-native-bridge approvals list [--data-dir <dir>]
   webxdc-native-bridge approvals revoke --target <id|key|label> [--data-dir <dir>]
   webxdc-native-bridge approvals clear [--data-dir <dir>]
@@ -288,6 +294,104 @@ async function main(): Promise<void> {
       return;
     }
     throw new Error(`Unknown config subcommand: ${String(sub)} (expected: publish | get | wait | close)`);
+  }
+
+  if (cmd === "task") {
+    const sub = args[1];
+    if (sub === "start") {
+      const rawJson = parseFlag(args, "--json");
+      const payload = rawJson ? (JSON.parse(rawJson) as Record<string, unknown>) : {};
+      const title = parseFlag(args, "--title") ?? (payload.title as string | undefined);
+      const statusLine = parseFlag(args, "--status") ?? (payload.statusLine as string | undefined);
+      const state = parseFlag(args, "--state") ?? (payload.state as string | undefined);
+      const canStop = hasFlag(args, "--can-stop") ? true : payload.canStop;
+      const res = await client.call(
+        "task_start",
+        {
+          ...payload,
+          ...(title !== undefined ? { title } : {}),
+          ...(statusLine !== undefined ? { statusLine } : {}),
+          ...(state !== undefined ? { state } : {}),
+          ...(canStop !== undefined ? { canStop } : {}),
+        },
+        { timeoutMs: 20_000 },
+      );
+      console.log(JSON.stringify(res));
+      return;
+    }
+    if (sub === "update" || sub === "done" || sub === "fail" || sub === "stop") {
+      const taskId = parseFlag(args, "--task");
+      if (!taskId) throw new Error("--task <taskId> is required");
+      const rawJson = parseFlag(args, "--json");
+      const payload = rawJson ? (JSON.parse(rawJson) as Record<string, unknown>) : {};
+      const forcedState =
+        sub === "done" ? "done" : sub === "fail" ? "failed" : sub === "stop" ? "stopped" : undefined;
+      const state = forcedState ?? parseFlag(args, "--state") ?? (payload.state as string | undefined);
+      const statusLine = parseFlag(args, "--status") ?? (payload.statusLine as string | null | undefined);
+      const resultSummary =
+        parseFlag(args, "--result") ?? (payload.resultSummary as string | null | undefined);
+      const progressRaw = parseFlag(args, "--progress");
+      const progress = progressRaw !== undefined ? Number(progressRaw) : payload.progress;
+      const notify = hasFlag(args, "--notify") ? true : payload.notify;
+      const res = await client.call(
+        "task_update",
+        {
+          ...payload,
+          taskId,
+          ...(state !== undefined ? { state } : {}),
+          ...(statusLine !== undefined ? { statusLine } : {}),
+          ...(resultSummary !== undefined ? { resultSummary } : {}),
+          ...(progress !== undefined ? { progress } : {}),
+          ...(notify !== undefined ? { notify } : {}),
+        },
+        { timeoutMs: 20_000 },
+      );
+      console.log(JSON.stringify(res));
+      return;
+    }
+    if (sub === "tick") {
+      const taskId = parseFlag(args, "--task");
+      if (!taskId) throw new Error("--task <taskId> is required");
+      const rawJson = parseFlag(args, "--json");
+      const payload = rawJson ? (JSON.parse(rawJson) as Record<string, unknown>) : {};
+      const statusLine = parseFlag(args, "--status") ?? (payload.statusLine as string | undefined);
+      const progressRaw = parseFlag(args, "--progress");
+      const progress = progressRaw !== undefined ? Number(progressRaw) : payload.progress;
+      const res = await client.call(
+        "task_tick",
+        {
+          ...payload,
+          taskId,
+          ...(statusLine !== undefined ? { statusLine } : {}),
+          ...(progress !== undefined ? { progress } : {}),
+        },
+        { timeoutMs: 15_000 },
+      );
+      console.log(JSON.stringify(res));
+      return;
+    }
+    if (sub === "get") {
+      const taskId = parseFlag(args, "--task");
+      if (!taskId) throw new Error("--task <taskId> is required");
+      const res = await client.call("task_get", { taskId }, { timeoutMs: 10_000 });
+      console.log(JSON.stringify(res, null, 2));
+      return;
+    }
+    if (sub === "wait-stop") {
+      const taskId = parseFlag(args, "--task");
+      if (!taskId) throw new Error("--task <taskId> is required");
+      const waitSeconds = hasFlag(args, "--no-wait") ? 0 : Number(parseFlag(args, "--wait") ?? "50");
+      const res = await client.call(
+        "task_wait_stop",
+        { taskId, waitSeconds },
+        { timeoutMs: Math.max(15_000, (waitSeconds + 15) * 1000) },
+      );
+      console.log(JSON.stringify(res));
+      return;
+    }
+    throw new Error(
+      `Unknown task subcommand: ${String(sub)} (expected: start | update | tick | get | wait-stop | done | fail | stop)`,
+    );
   }
 
   if (cmd === "approvals") {

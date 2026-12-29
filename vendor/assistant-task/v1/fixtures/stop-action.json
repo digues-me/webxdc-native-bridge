@@ -1,0 +1,32 @@
+{
+  "name": "stop action sets optimistic stopRequested until bot echoes terminal stopped",
+  "updates": [
+    {
+      "payload": {
+        "v": 1,
+        "seq": 1,
+        "state": "running",
+        "title": "Generate image",
+        "statusLine": "Rendering pixels",
+        "canStop": true
+      }
+    },
+    {
+      "payload": {
+        "v": 1,
+        "action": "stop"
+      }
+    }
+  ],
+  "expected": {
+    "snapshot": {
+      "v": 1,
+      "seq": 1,
+      "state": "running",
+      "title": "Generate image",
+      "statusLine": "Rendering pixels",
+      "canStop": true
+    },
+    "stopRequested": true
+  }
+}

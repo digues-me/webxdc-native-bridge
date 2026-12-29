@@ -5,6 +5,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AskBatchAnswer, AskOptionInput, BatchQuestionItemInput } from "./ask.ts";
 import type {
+  AssistantTaskSnapshot,
+  AssistantTaskState,
+  AssistantTaskStep,
+  AssistantTaskTick,
+} from "./assistant-task.ts";
+import type {
   BotConfigAction,
   BotConfigCommand,
   BotConfigDocument,
@@ -181,6 +187,70 @@ export interface SyncResult {
   configMsgId: number | null;
 }
 
+export interface TaskStartParams {
+  title: string;
+  state?: "running" | "waiting";
+  statusLine?: string;
+  phrases?: string[];
+  progress?: number;
+  canStop?: boolean;
+  steps?: AssistantTaskStep[];
+  notify?: boolean;
+}
+
+export interface TaskUpdateParams {
+  taskId: string;
+  state?: AssistantTaskState;
+  title?: string;
+  statusLine?: string | null;
+  phrases?: string[] | null;
+  progress?: number | null;
+  canStop?: boolean;
+  steps?: AssistantTaskStep[] | null;
+  resultSummary?: string | null;
+  notify?: boolean;
+}
+
+export interface TaskTickParams {
+  taskId: string;
+  statusLine?: string;
+  phrases?: string[];
+  progress?: number;
+}
+
+export interface TaskGetParams {
+  taskId: string;
+}
+
+export interface TaskWaitStopParams {
+  taskId: string;
+  waitSeconds?: number;
+}
+
+export interface TaskResult {
+  taskId: string;
+  msgId: number;
+  snapshot: AssistantTaskSnapshot;
+  stopRequested: boolean;
+  stopRequestedAt?: string;
+}
+
+export interface TaskTickResult {
+  sent: boolean;
+  taskId: string;
+  msgId: number;
+  tick: AssistantTaskTick;
+}
+
+export interface TaskWaitStopResult {
+  taskId: string;
+  msgId: number;
+  status: "stop_requested" | "terminal" | "pending";
+  state: AssistantTaskState;
+  stopRequested: boolean;
+  stopRequestedAt?: string;
+}
+
 export interface CardResult {
   cardId: string;
   status: CardStatus;
@@ -196,6 +266,7 @@ export interface StatusResult {
   ownerPaired: boolean;
   ownerDisplayName?: string;
   openCards: number;
+  activeTasks?: number;
   configMsgId?: number | null;
   pendingConfigActions?: number;
   alwaysAllowCount?: number;
@@ -218,6 +289,11 @@ export type RpcRequest =
   | { id: string; method: "approvals_list"; params: Record<string, never> }
   | { id: string; method: "approvals_revoke"; params: ApprovalsRevokeParams }
   | { id: string; method: "approvals_clear"; params: Record<string, never> }
+  | { id: string; method: "task_start"; params: TaskStartParams }
+  | { id: string; method: "task_update"; params: TaskUpdateParams }
+  | { id: string; method: "task_tick"; params: TaskTickParams }
+  | { id: string; method: "task_get"; params: TaskGetParams }
+  | { id: string; method: "task_wait_stop"; params: TaskWaitStopParams }
   | { id: string; method: "sync"; params: Record<string, never> }
   | { id: string; method: "status"; params: Record<string, never> }
   | { id: string; method: "shutdown"; params: Record<string, never> };

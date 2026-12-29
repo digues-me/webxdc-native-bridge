@@ -7,6 +7,11 @@ import {
   type AskSnapshot,
 } from "./ask.ts";
 import {
+  buildAssistantTaskEnvelope,
+  getAssistantTaskXdcBuffer,
+  type AssistantTaskSnapshot,
+} from "./assistant-task.ts";
+import {
   buildBotConfigEnvelope,
   getBotConfigXdcBuffer,
   type BotConfigSnapshot,
@@ -20,6 +25,13 @@ export interface BridgeTransport {
   sendAskUpdate(chatId: number, msgId: number, snapshot: AskSnapshot, isOpening: boolean): Promise<void>;
   sendBotConfigCard?(chatId: number, snapshot: BotConfigSnapshot): Promise<number>;
   sendBotConfigUpdate?(chatId: number, msgId: number, snapshot: BotConfigSnapshot, isOpening: boolean): Promise<void>;
+  sendAssistantTaskCard?(chatId: number, taskId: string, openSnapshot: AssistantTaskSnapshot): Promise<number>;
+  sendAssistantTaskUpdate?(
+    chatId: number,
+    msgId: number,
+    snapshot: AssistantTaskSnapshot,
+    opts?: { notify?: boolean },
+  ): Promise<void>;
   sendPresenceChannelCard(chatId: number): Promise<number>;
   sendBotAvatarPack(chatId: number, filePath: string, filename: string): Promise<number>;
   setSelfAvatar?(imagePath: string): Promise<void>;
@@ -250,6 +262,44 @@ export class DeltaChatBridge implements BridgeTransport {
     isOpening: boolean,
   ): Promise<void> {
     const envelope = buildBotConfigEnvelope(snapshot, { isOpening, silent: true });
+    await this.#dc.rpc.sendWebxdcStatusUpdate(
+      this.#accountId,
+      msgId,
+      JSON.stringify(envelope),
+      envelope.summary,
+    );
+  }
+
+  async sendAssistantTaskCard(
+    chatId: number,
+    taskId: string,
+    openSnapshot: AssistantTaskSnapshot,
+  ): Promise<number> {
+    const safeId = taskId.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 48);
+    const xdcPath = join(this.#xdcDir, "assistant-task-v1.task.xdc");
+    writeFileSync(xdcPath, getAssistantTaskXdcBuffer());
+    const msgId = await this.#dc.rpc.sendMsg(this.#accountId, chatId, {
+      text: null,
+      html: null,
+      viewtype: null,
+      file: xdcPath,
+      filename: `${safeId}.task.xdc`,
+      location: null,
+      overrideSenderName: null,
+      quotedMessageId: null,
+      quotedText: null,
+    });
+    await this.sendAssistantTaskUpdate(chatId, msgId, openSnapshot, { notify: true });
+    return msgId;
+  }
+
+  async sendAssistantTaskUpdate(
+    _chatId: number,
+    msgId: number,
+    snapshot: AssistantTaskSnapshot,
+    opts?: { notify?: boolean },
+  ): Promise<void> {
+    const envelope = buildAssistantTaskEnvelope(snapshot, opts);
     await this.#dc.rpc.sendWebxdcStatusUpdate(
       this.#accountId,
       msgId,

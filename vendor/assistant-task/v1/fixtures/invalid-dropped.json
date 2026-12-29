@@ -1,0 +1,69 @@
+{
+  "name": "invalid snapshots, stale seq, disallowed stop, and stale ticks are ignored while valid tick applies",
+  "updates": [
+    {
+      "payload": {
+        "v": 1,
+        "seq": 2,
+        "state": "running",
+        "title": "Run diagnostics",
+        "statusLine": "Starting",
+        "canStop": false
+      }
+    },
+    {
+      "payload": {
+        "v": 1,
+        "action": "stop"
+      }
+    },
+    {
+      "payload": {
+        "v": 1,
+        "seq": 1,
+        "state": "done",
+        "title": "Stale seq"
+      }
+    },
+    {
+      "payload": {
+        "v": 1,
+        "seq": 3,
+        "state": "unknown_state",
+        "title": "Invalid state"
+      }
+    }
+  ],
+  "ticks": [
+    {
+      "v": 1,
+      "t": "task_tick",
+      "seq": 1,
+      "statusLine": "Stale tick ignored"
+    },
+    {
+      "v": 1,
+      "t": "task_tick",
+      "seq": 2,
+      "phrases": [
+        "Inspecting logs",
+        "Checking routes"
+      ]
+    }
+  ],
+  "expected": {
+    "snapshot": {
+      "v": 1,
+      "seq": 2,
+      "state": "running",
+      "title": "Run diagnostics",
+      "statusLine": "Starting",
+      "phrases": [
+        "Inspecting logs",
+        "Checking routes"
+      ],
+      "canStop": false
+    },
+    "stopRequested": false
+  }
+}

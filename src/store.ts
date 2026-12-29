@@ -2,6 +2,10 @@ import { chmodSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { AskSnapshot, TerminalOutcome } from "./ask.ts";
+import {
+  isAssistantTaskTerminalState,
+  type AssistantTaskSnapshot,
+} from "./assistant-task.ts";
 import type { BotConfigAction, BotConfigSnapshot, BotConfigSnapshotInput } from "./bot-config.ts";
 
 export type CardStatus = "pending" | "answered" | "cancelled" | "expired";
@@ -43,6 +47,30 @@ export interface StoredConfigActionRow {
   readonly status: "pending" | "handled";
   readonly createdAt: number;
 }
+
+export interface StoredTaskRow {
+  readonly taskId: string;
+  readonly chatId: number;
+  readonly msgId: number | null;
+  readonly snapshot: AssistantTaskSnapshot;
+  readonly lastSerial: number;
+  readonly stopRequested: boolean;
+  readonly stopRequestedAt: number | null;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+type RawTaskRow = {
+  task_id: string;
+  chat_id: number;
+  msg_id: number | null;
+  snapshot_json: string;
+  last_serial: number;
+  stop_requested: number;
+  stop_requested_at: number | null;
+  created_at: number;
+  updated_at: number;
+};
 
 export interface StoredCardRow {
   readonly cardId: string;
@@ -127,6 +155,20 @@ export class CardStore {
       );
 
       CREATE INDEX IF NOT EXISTS idx_config_actions_status ON config_actions(status, created_at);
+
+      CREATE TABLE IF NOT EXISTS tasks (
+        task_id TEXT PRIMARY KEY,
+        chat_id INTEGER NOT NULL,
+        msg_id INTEGER UNIQUE,
+        snapshot_json TEXT NOT NULL,
+        last_serial INTEGER NOT NULL DEFAULT 0,
+        stop_requested INTEGER NOT NULL DEFAULT 0,
+        stop_requested_at INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_tasks_msg_id ON tasks(msg_id);
     `);
     this.#migrateCardsColumns();
   }
@@ -184,6 +226,7 @@ export class CardStore {
       this.#db
         .prepare("UPDATE cards SET idempotency_key = NULL WHERE chat_id != ?")
         .run(owner.chatId);
+      this.#db.prepare("DELETE FROM tasks WHERE chat_id != ?").run(owner.chatId);
     }
   }
 
@@ -455,10 +498,157 @@ export class CardStore {
    * `createCardIntent` and `attachCardMsgId`.
    */
   purgeOrphanedIntents(): number {
-    const res = this.#db
+    const cardsRes = this.#db
       .prepare("DELETE FROM cards WHERE msg_id IS NULL")
       .run();
-    return Number(res.changes);
+    const tasksRes = this.#db
+      .prepare("DELETE FROM tasks WHERE msg_id IS NULL")
+      .run();
+    return Number(cardsRes.changes) + Number(tasksRes.changes);
+  }
+
+  createTaskIntent(params: {
+    taskId: string;
+    chatId: number;
+    openSnapshot: AssistantTaskSnapshot;
+    now: number;
+  }): StoredTaskRow {
+    this.#db
+      .prepare(
+        `INSERT INTO tasks(
+          task_id, chat_id, msg_id, snapshot_json, last_serial,
+          stop_requested, stop_requested_at, created_at, updated_at
+        ) VALUES (?, ?, NULL, ?, 0, 0, NULL, ?, ?)`,
+      )
+      .run(
+        params.taskId,
+        params.chatId,
+        JSON.stringify(params.openSnapshot),
+        params.now,
+        params.now,
+      );
+    return this.getTask(params.taskId)!;
+  }
+
+  attachTaskMsgId(taskId: string, msgId: number, now: number): StoredTaskRow {
+    this.#db
+      .prepare("UPDATE tasks SET msg_id = ?, updated_at = ? WHERE task_id = ?")
+      .run(msgId, now, taskId);
+    return this.getTask(taskId)!;
+  }
+
+  deleteUnsentTaskIntent(taskId: string): void {
+    this.#db
+      .prepare("DELETE FROM tasks WHERE task_id = ? AND msg_id IS NULL")
+      .run(taskId);
+  }
+
+  getTask(taskId: string): StoredTaskRow | null {
+    const row = this.#db
+      .prepare("SELECT * FROM tasks WHERE task_id = ?")
+      .get(taskId) as RawTaskRow | undefined;
+    return row ? this.#hydrateTask(row) : null;
+  }
+
+  getTaskByMsgId(msgId: number): StoredTaskRow | null {
+    const row = this.#db
+      .prepare("SELECT * FROM tasks WHERE msg_id = ?")
+      .get(msgId) as RawTaskRow | undefined;
+    return row ? this.#hydrateTask(row) : null;
+  }
+
+  getActiveTasks(): StoredTaskRow[] {
+    const rows = this.#db
+      .prepare("SELECT * FROM tasks WHERE msg_id IS NOT NULL ORDER BY created_at ASC")
+      .all() as RawTaskRow[];
+    return rows
+      .map((r) => this.#hydrateTask(r))
+      .filter((t) => !isAssistantTaskTerminalState(t.snapshot.state));
+  }
+
+  updateTaskSnapshot(
+    taskId: string,
+    snapshot: AssistantTaskSnapshot,
+    now: number,
+    lastSerial?: number,
+  ): StoredTaskRow | null {
+    const current = this.getTask(taskId);
+    if (!current) return null;
+    const isTerminal = isAssistantTaskTerminalState(snapshot.state);
+    const nextSerial = Math.max(current.lastSerial, lastSerial ?? current.lastSerial);
+    this.#db
+      .prepare(
+        `UPDATE tasks
+         SET snapshot_json = ?,
+             last_serial = ?,
+             stop_requested = ?,
+             stop_requested_at = ?,
+             updated_at = ?
+         WHERE task_id = ?`,
+      )
+      .run(
+        JSON.stringify(snapshot),
+        nextSerial,
+        isTerminal ? 0 : current.stopRequested ? 1 : 0,
+        isTerminal ? null : current.stopRequestedAt,
+        now,
+        taskId,
+      );
+    return this.getTask(taskId);
+  }
+
+  recordTaskStopRequested(
+    taskId: string,
+    lastSerial: number,
+    now: number,
+  ): { transitioned: boolean; task: StoredTaskRow | null } {
+    const current = this.getTask(taskId);
+    if (!current) return { transitioned: false, task: null };
+    const nextSerial = Math.max(current.lastSerial, lastSerial);
+    if (
+      current.stopRequested ||
+      isAssistantTaskTerminalState(current.snapshot.state) ||
+      !current.snapshot.canStop
+    ) {
+      if (nextSerial > current.lastSerial) {
+        this.updateTaskLastSerial(taskId, nextSerial);
+      }
+      return { transitioned: false, task: this.getTask(taskId) };
+    }
+    const res = this.#db
+      .prepare(
+        `UPDATE tasks
+         SET stop_requested = 1,
+             stop_requested_at = ?,
+             last_serial = ?,
+             updated_at = ?
+         WHERE task_id = ? AND stop_requested = 0`,
+      )
+      .run(now, nextSerial, now, taskId);
+    return {
+      transitioned: Number(res.changes) > 0,
+      task: this.getTask(taskId),
+    };
+  }
+
+  updateTaskLastSerial(taskId: string, lastSerial: number): void {
+    this.#db
+      .prepare("UPDATE tasks SET last_serial = MAX(last_serial, ?) WHERE task_id = ?")
+      .run(lastSerial, taskId);
+  }
+
+  #hydrateTask(row: RawTaskRow): StoredTaskRow {
+    return {
+      taskId: row.task_id,
+      chatId: row.chat_id,
+      msgId: row.msg_id,
+      snapshot: JSON.parse(row.snapshot_json) as AssistantTaskSnapshot,
+      lastSerial: row.last_serial,
+      stopRequested: row.stop_requested === 1,
+      stopRequestedAt: row.stop_requested_at ?? null,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
   }
 
   /**

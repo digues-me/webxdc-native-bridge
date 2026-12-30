@@ -21,7 +21,7 @@
     "prepare": "npm run build",
     "build": "tsc -p tsconfig.json && node -e \"import('node:fs').then(fs => fs.cpSync('vendor', 'dist/vendor', { recursive: true }))\"",
     "typecheck": "tsc --noEmit",
-    "test": "node --test test/ask.test.ts test/assistant-task.test.ts test/bot-config.test.ts test/daemon.test.ts test/hook-and-mcp.test.ts test/presence.test.ts",
+    "test": "node --test test/ask.test.ts test/assistant-task.test.ts test/bot-config.test.ts test/daemon.test.ts test/hook-and-mcp.test.ts test/presence.test.ts test/wire-goldens.test.ts",
     "dev": "node src/cli.ts"
   },
   "dependencies": {

@@ -283,6 +283,44 @@ export function buildAssistantTaskSnapshot(
   return { ok: true, snapshot: parsed };
 }
 
+const MAX_TASK_ENVELOPE_BYTES = 8192;
+
+function fitAssistantTaskEnvelope(env: AssistantTaskEnvelope): AssistantTaskEnvelope {
+  if (Buffer.byteLength(JSON.stringify(env), "utf8") <= MAX_TASK_ENVELOPE_BYTES) return env;
+  let payload: AssistantTaskSnapshot = { ...env.payload };
+  const rebuild = (p: AssistantTaskSnapshot): AssistantTaskEnvelope => ({
+    ...env,
+    payload: p,
+  });
+  // Deterministic degradation order: phrases -> resultSummary -> steps -> statusLine.
+  if (payload.phrases) {
+    const { phrases: _phrases, ...rest } = payload;
+    payload = rest;
+    if (Buffer.byteLength(JSON.stringify(rebuild(payload)), "utf8") <= MAX_TASK_ENVELOPE_BYTES) {
+      return rebuild(payload);
+    }
+  }
+  if (payload.resultSummary) {
+    const { resultSummary: _summary, ...rest } = payload;
+    payload = rest;
+    if (Buffer.byteLength(JSON.stringify(rebuild(payload)), "utf8") <= MAX_TASK_ENVELOPE_BYTES) {
+      return rebuild(payload);
+    }
+  }
+  if (payload.steps) {
+    const { steps: _steps, ...rest } = payload;
+    payload = rest;
+    if (Buffer.byteLength(JSON.stringify(rebuild(payload)), "utf8") <= MAX_TASK_ENVELOPE_BYTES) {
+      return rebuild(payload);
+    }
+  }
+  if (payload.statusLine) {
+    const { statusLine: _line, ...rest } = payload;
+    payload = rest;
+  }
+  return rebuild(payload);
+}
+
 export function buildAssistantTaskEnvelope(
   snapshot: AssistantTaskSnapshot,
   opts?: { notify?: boolean },
@@ -290,12 +328,12 @@ export function buildAssistantTaskEnvelope(
   const detail = snapshot.statusLine ?? snapshot.state;
   const summary = `${snapshot.title}: ${detail}`;
   const shouldNotify = opts?.notify ?? snapshot.seq === 1;
-  return {
+  return fitAssistantTaskEnvelope({
     payload: snapshot,
     summary,
     document: snapshot.title,
     ...(shouldNotify ? { notify: { "*": summary } } : {}),
-  };
+  });
 }
 
 export function isAssistantTaskStopAction(payload: unknown): payload is AssistantTaskStopAction {

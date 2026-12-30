@@ -6,12 +6,9 @@
 </p>
 
 <p align="center">
-  <sub>Node.js 22.18+ &nbsp;·&nbsp; TypeScript &nbsp;·&nbsp; CLI / MCP / Hooks &nbsp;·&nbsp; MIT</sub>
-</p>
-
-<p align="center">
   <a href="#paste-this-into-your-agent">Paste to agent</a> &nbsp;·&nbsp;
   <a href="#quick-start">Quick start</a> &nbsp;·&nbsp;
+  <a href="#commands">Commands</a> &nbsp;·&nbsp;
   <a href="#connect-your-agent">Connect</a> &nbsp;·&nbsp;
   <a href="#how-it-works">How it works</a> &nbsp;·&nbsp;
   <a href="#security">Security</a> &nbsp;·&nbsp;
@@ -20,13 +17,26 @@
 
 ## About
 
-A local single-owner bridge that lets your agents send updates, ask a single question or 2-4 questions in one card, request tool approvals (with optional revocable `Always allow` rules), emit live ephemeral `presence` v1 states over `webxdc_realtime`, publish animated `bot-avatar` v1 packs, stream `assistant-task` v1 background progress cards, and manage live silent `bot-config` v1 settings/documents/routines/permissions/commands using [chat-primitives](https://github.com/digues-me/chat-primitives) over the [webxdc-native](https://github.com/digues-me/webxdc-native) transport binding. All five v1 primitives render natively in Digues, with automatic WebXDC `index.html` fallback in Parla and Delta Chat
+A small local service that lets the agent you already use (Claude Code, Codex, Hermes, OpenClaw) reach you on your phone over encrypted Delta Chat. It can ask you questions, ask before running a tool, show live status and task progress, and let you edit its settings from the chat
 
-No AI provider keys and no framework lock-in. One local daemon owns the Delta Chat account and card state over a private `0600` Unix socket. Looking for a complete self-hosted personal agent instead? See [minai](https://github.com/digues-me/minai)
+Each card is a webxdc mini-app message whose state updates in place. Digues shows these as native cards, and Parla and Delta Chat show the same cards as webxdc apps
+
+The bridge never calls a model itself, so it needs no API keys and works with any agent that can run a command or an MCP server. It only talks to the one person who pairs with it, and one local daemon owns the Delta Chat account over a private `0600` Unix socket
+
+## How the repos fit
+
+```text
+chat-primitives       what an interactive card contains and how its state changes, for any chat app
+webxdc-native         how those cards travel over Delta Chat, as webxdc (.xdc) messages
+webxdc-native-bridge  a CLI and MCP server so an agent you already use can send them
+minai                 a complete personal agent built on them
+```
+
+Looking for a complete self-hosted personal agent instead? See [minai](https://github.com/digues-me/minai)
 
 ## Paste this into your agent
 
-Drop this prompt into **Claude Code**, **Codex**, **Hermes** or **OpenClaw** to install and pair everything:
+Drop this prompt into Claude Code, Codex, Hermes or OpenClaw to install and pair everything:
 
 ```text
 Install https://github.com/digues-me/webxdc-native-bridge in ~/.local/share/webxdc-native-bridge (requires Node.js 22.18+ on macOS or Linux).
@@ -38,7 +48,7 @@ Do not enable MCP or approval hooks unless I ask.
 
 ## Quick start
 
-Needs **Node.js 22.18+** on **macOS or Linux**, and **Digues**, **Parla** or **Delta Chat** on your device
+Needs Node.js 22.18+ on macOS or Linux, and Digues, Parla or Delta Chat on your device
 
 ```sh
 git clone https://github.com/digues-me/webxdc-native-bridge.git ~/.local/share/webxdc-native-bridge
@@ -54,34 +64,39 @@ webxdc-native-bridge ask --wait 60 --json '{
   "prompt": "Did this reach you?",
   "options": [{"id": "yes", "label": "Yes", "style": "primary"}]
 }'
+```
 
-# Send ephemeral live activity (status frames are ephemeral over webxdc_realtime; a tiny anchor card is sent once per chat)
+- `setup` creates a dedicated account on `nine.testrun.org` by default (`--account-uri` / `DC_ACCOUNT_URI` to override) and prints two invite links (one for Digues, one for Parla and Delta Chat)
+- Pass `--wait 60` from agent shell tools so they stay under their timeout; if a call returns `pending`, resume with `webxdc-native-bridge wait --card <cardId> --wait 60`
+
+## Commands
+
+```sh
+# Show a live status line; nothing is stored in chat history
 webxdc-native-bridge presence --kind thinking --label "Running tests..." --ttl-ms 10000
 webxdc-native-bridge presence --kind idle
 
-# Publish an animated bot-avatar v1 pack (also syncs bot profile photo from poster on a best-effort basis)
+# Publish an animated avatar pack (also updates the bot's profile photo from its poster)
 webxdc-native-bridge avatar --file /path/to/bot.avatar.xdc
 
-# Publish or update a live silent bot-config v1 card (documents, routines, permissions, settings, slash commands)
+# Publish or update a live settings card (documents, routines, permissions, settings, slash commands)
 webxdc-native-bridge config publish --json '{
   "title": "Agent Settings",
   "documents": [{"id": "soul", "name": "SOUL.md", "rev": "r1", "editable": true, "content": "Be concise."}],
   "commands": [{"name": "status", "description": "Show current task status"}]
 }'
 
-# Wait for owner edits/actions on the bot-config card (bridge-owned permissions & settings are handled automatically)
+# Wait for owner edits or actions on the settings card
 webxdc-native-bridge config wait --wait 60
 
 # Inspect or revoke Always allow hook permissions
 webxdc-native-bridge approvals list
 webxdc-native-bridge approvals revoke --target "Bash: git status"
 
-# Rotate presence anchor, re-publish cached avatar pack, and refresh bot-config (owner can also send /sync in chat)
+# Replace the presence anchor, re-publish the cached avatar pack, and refresh the settings card
+# (the owner can also send /sync in chat)
 webxdc-native-bridge sync
 ```
-
-- `setup` creates a dedicated account on `nine.testrun.org` by default (`--account-uri` / `DC_ACCOUNT_URI` to override) and prints two invite links (one for Digues, one for Parla and Delta Chat)
-- Pass `--wait 60` from agent shell tools so they stay under their timeout; if a call returns `pending`, resume with `webxdc-native-bridge wait --card <cardId> --wait 60`
 
 ## Connect your agent
 
@@ -96,7 +111,7 @@ Or copy `skills/webxdc-native-bridge` directly into `~/.claude/skills/` (Claude 
 
 ### MCP stdio
 
-Exposes `owner_send`, `owner_ask`, `owner_request_approval`, `owner_wait`, `owner_cancel`, `owner_presence`, `owner_set_avatar`, `owner_config_publish`, `owner_config_get`, `owner_config_wait`, `owner_config_close` and `owner_sync` (50 s default wait for cards/actions)
+Exposes `owner_send`, `owner_ask`, `owner_request_approval`, `owner_wait`, `owner_cancel`, `owner_presence`, `owner_set_avatar`, `owner_config_publish`, `owner_config_get`, `owner_config_wait`, `owner_config_close` and `owner_sync` (50 s default wait for cards and actions)
 
 ```sh
 # Claude Code
@@ -110,12 +125,12 @@ For Cursor or any `mcpServers` JSON config, use `"command": "webxdc-native-bridg
 
 ### Approval hooks
 
-Route shell or edit approvals to your device. Use an absolute path from `command -v webxdc-native-bridge` and set `timeout: 1260` (above the 1200 s default `--ttl`)
+Route shell or edit approvals to your device. Use the absolute path from `command -v webxdc-native-bridge` and set `timeout: 1260` so the agent doesn't give up before the approval card expires (20 minutes by default)
 
 <details>
 <summary>Claude Code (<code>~/.claude/settings.json</code>)</summary>
 
-Use `PermissionRequest` (only when Claude Code would already prompt) or `PreToolUse` with `--mode claude-pretool` and `"matcher": "^(Bash|Write|Edit)$"` (pick one to avoid double prompts; add `"onFailure": "block"` on Claude Code v2.1.295+):
+Use `PermissionRequest` to prompt only when Claude Code would already ask, or `PreToolUse` with `--mode claude-pretool` and `"matcher": "^(Bash|Write|Edit)$"` to intercept every matching call. Pick only one, or you'll get double prompts. On Claude Code v2.1.295+, add `"onFailure": "block"`
 
 ```json
 {
@@ -141,7 +156,7 @@ Use `PermissionRequest` (only when Claude Code would already prompt) or `PreTool
 <details>
 <summary>Codex (<code>~/.codex/hooks.json</code>)</summary>
 
-After saving, open `/hooks` in Codex and mark the hook trusted (untrusted hooks are skipped):
+After saving, open `/hooks` in Codex and mark the hook trusted (untrusted hooks are skipped)
 
 ```json
 {
@@ -178,16 +193,16 @@ The daemon starts on demand over a `0600` Unix socket, so multiple agent session
 
 ## Configuration
 
-| Setting | Default | Override |
+| Setting | Default | Override (in order of precedence) |
 | --- | --- | --- |
-| Data directory (SQLite, account, socket) | `~/.webxdc-native` | `--data-dir`, `WEBXDC_NATIVE_BRIDGE_DIR` or `WEBXDC_NATIVE_DIR` |
-| Chatmail relay | `dcaccount:https://nine.testrun.org/new` | `--account-uri` or `DC_ACCOUNT_URI` |
-| Bot display name | `Agent Bridge` | `--bot-name` or `DC_BOT_NAME` |
+| Data directory (SQLite, account, socket) | `~/.webxdc-native` | `--data-dir`, `WEBXDC_NATIVE_BRIDGE_DIR`, `WEBXDC_NATIVE_DIR` |
+| Chatmail relay | `dcaccount:https://nine.testrun.org/new` | `--account-uri`, `DC_ACCOUNT_URI` |
+| Bot display name | `Agent Bridge` | `--bot-name`, `DC_BOT_NAME` |
 
 ## Security
 
-- `webxdc-native-bridge approve` (CLI) and `owner_request_approval` (MCP) are advisory; real tool blocking comes from hooks or a harness gate
-- The bridge fails closed on timeout, cancel or malformed input, but a harness can still fail open if the hook binary is missing from `PATH`, untrusted or hits a harness timeout shorter than `--ttl`
+- Asking for approval through the CLI (`approve`) or MCP (`owner_request_approval`) only works if the agent chooses to wait for the answer. To actually block a tool call until you tap Approve, use the approval hooks above
+- The bridge denies a call on timeout, cancel or bad input, but the agent can still allow the call through if the hook binary isn't found, isn't marked trusted, or times out before the card does
 - An agent with shell access as the same OS user can edit hook configs or stop the daemon
 - Never send secrets, tokens or passwords through `ask` cards; tool arguments and working directories sent by hooks stay in encrypted chat history
 

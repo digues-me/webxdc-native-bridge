@@ -17,12 +17,19 @@ import {
   type BotConfigSnapshot,
 } from "./bot-config.ts";
 import { getPresenceXdcBuffer } from "./presence.ts";
+import {
+  buildSecretEnvelope,
+  getSecretXdcBuffer,
+  type SecretSnapshot,
+} from "./secret.ts";
 import type { OwnerBinding } from "./store.ts";
 
 export interface BridgeTransport {
   sendText(chatId: number, text: string): Promise<number>;
   sendAskCard(chatId: number, cardId: string, openSnapshot: AskSnapshot): Promise<number>;
   sendAskUpdate(chatId: number, msgId: number, snapshot: AskSnapshot, isOpening: boolean): Promise<void>;
+  sendSecretCard?(chatId: number, cardId: string, openSnapshot: SecretSnapshot): Promise<number>;
+  sendSecretUpdate?(chatId: number, msgId: number, snapshot: SecretSnapshot, isOpening: boolean): Promise<void>;
   sendBotConfigCard?(chatId: number, snapshot: BotConfigSnapshot): Promise<number>;
   sendBotConfigUpdate?(chatId: number, msgId: number, snapshot: BotConfigSnapshot, isOpening: boolean): Promise<void>;
   sendAssistantTaskCard?(chatId: number, taskId: string, openSnapshot: AssistantTaskSnapshot): Promise<number>;
@@ -229,6 +236,41 @@ export class DeltaChatBridge implements BridgeTransport {
     isOpening: boolean,
   ): Promise<void> {
     const envelope = buildStatusUpdateEnvelope(snapshot, { isOpening });
+    await this.#dc.rpc.sendWebxdcStatusUpdate(
+      this.#accountId,
+      msgId,
+      JSON.stringify(envelope),
+      envelope.summary,
+    );
+  }
+
+  async sendSecretCard(chatId: number, cardId: string, openSnapshot: SecretSnapshot): Promise<number> {
+    const safeId = cardId.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 48);
+    const xdcPath = join(this.#xdcDir, "secret-v1.secret.xdc");
+    writeFileSync(xdcPath, getSecretXdcBuffer());
+
+    const msgId = await this.#dc.rpc.sendMsg(this.#accountId, chatId, {
+      text: null,
+      html: null,
+      viewtype: null,
+      file: xdcPath,
+      filename: `${safeId}.secret.xdc`,
+      location: null,
+      overrideSenderName: null,
+      quotedMessageId: null,
+      quotedText: null,
+    });
+    await this.sendSecretUpdate(chatId, msgId, openSnapshot, true);
+    return msgId;
+  }
+
+  async sendSecretUpdate(
+    _chatId: number,
+    msgId: number,
+    snapshot: SecretSnapshot,
+    isOpening: boolean,
+  ): Promise<void> {
+    const envelope = buildSecretEnvelope(snapshot, { isOpening });
     await this.#dc.rpc.sendWebxdcStatusUpdate(
       this.#accountId,
       msgId,

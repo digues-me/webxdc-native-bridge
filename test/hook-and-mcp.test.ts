@@ -136,7 +136,7 @@ describe("Approval hooks (fail-closed) and MCP stdio server", () => {
     }
   });
 
-  it("exposes all 17 owner_* tools over real MCP stdio transport and answers owner_request_approval", async () => {
+  it("exposes all 20 owner_* tools over real MCP stdio transport and answers owner_request_approval", async () => {
     const dir = mkdtempSync(join(tmpdir(), "webxdc-mcp-stdio-"));
     const paths = resolveDaemonPaths(dir);
     const store = new CardStore(paths.sqlitePath);
@@ -199,6 +199,9 @@ describe("Approval hooks (fail-closed) and MCP stdio server", () => {
         "owner_config_wait",
         "owner_presence",
         "owner_request_approval",
+        "owner_request_secret",
+        "owner_secret_available",
+        "owner_secret_http_request",
         "owner_send",
         "owner_set_avatar",
         "owner_sync",

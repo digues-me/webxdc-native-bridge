@@ -21,15 +21,15 @@
     "prepare": "npm run build",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit",
-    "test": "node --test test/ask.test.ts test/assistant-task.test.ts test/bot-config.test.ts test/daemon.test.ts test/hook-and-mcp.test.ts test/presence.test.ts test/wire-goldens.test.ts",
+    "test": "node --test test/ask.test.ts test/assistant-task.test.ts test/bot-config.test.ts test/daemon.test.ts test/hook-and-mcp.test.ts test/presence.test.ts test/wire-goldens.test.ts test/secret.test.ts",
     "dev": "node src/cli.ts"
   },
   "dependencies": {
     "@deltachat/jsonrpc-client": "2.73.0",
     "@deltachat/stdio-rpc-server": "2.73.0",
     "@modelcontextprotocol/sdk": "1.32.3",
-    "agent-chat-controls": "github:digues-me/agent-chat-controls#v0.4.0",
-    "webxdc-native": "github:digues-me/webxdc-native#v0.4.0"
+    "agent-chat-controls": "github:digues-me/agent-chat-controls#v0.5.0",
+    "webxdc-native": "github:digues-me/webxdc-native#v0.5.0"
   },
   "devDependencies": {
     "@types/node": "22.15.3",

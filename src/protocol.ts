@@ -22,6 +22,7 @@ import type {
 } from "./bot-config.ts";
 import type { AlwaysAllowEntry } from "./approvals.ts";
 import type { PresenceKind } from "./presence.ts";
+import type { SecretFieldInput, SecretRetention } from "./secret.ts";
 import type { BridgeSettings, CardStatus } from "./store.ts";
 
 export interface DaemonPaths {
@@ -273,11 +274,61 @@ export interface StatusResult {
   socketPath: string;
 }
 
+export interface SecretRequestParams {
+  title?: string;
+  prompt: string;
+  url?: string;
+  allowedHosts?: string[];
+  retention?: SecretRetention;
+  fields: SecretFieldInput[];
+  waitSeconds?: number;
+  ttlSeconds?: number;
+}
+
+export interface SecretRequestResult {
+  cardId: string;
+  status: "received" | "cancelled" | "expired" | "pending";
+  ref?: string;
+  fields?: string[];
+  allowedHosts?: string[];
+  expiresAt: string;
+}
+
+export interface SecretHttpRequestParams {
+  url: string;
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD";
+  headers?: Record<string, string>;
+  body?: string;
+  timeoutMs?: number;
+}
+
+export interface SecretHttpRequestResult {
+  status: number;
+  statusText: string;
+  contentType: string | null;
+  body: string;
+}
+
+export interface SecretCheckParams {
+  ref: string;
+  host?: string;
+}
+
+export interface SecretCheckResult {
+  available: boolean;
+  fields: string[];
+  allowedHosts: string[];
+  hostAllowed?: boolean;
+}
+
 export type RpcRequest =
   | { id: string; method: "send"; params: SendParams }
   | { id: string; method: "ask"; params: AskParams }
   | { id: string; method: "approve"; params: ApproveParams }
   | { id: string; method: "hook_approve"; params: HookApproveParams }
+  | { id: string; method: "secret_request"; params: SecretRequestParams }
+  | { id: string; method: "secret_http_request"; params: SecretHttpRequestParams }
+  | { id: string; method: "secret_check_available"; params: SecretCheckParams }
   | { id: string; method: "wait"; params: WaitParams }
   | { id: string; method: "cancel"; params: CancelParams }
   | { id: string; method: "presence"; params: PresenceParams }

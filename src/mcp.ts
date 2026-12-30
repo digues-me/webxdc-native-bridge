@@ -101,6 +101,73 @@ const TOOLS = [
     },
   },
   {
+    name: "owner_request_secret",
+    description:
+      "Send a sealed webxdc-native secret v1 card to the paired owner. Returns ONLY an opaque secret:// reference and field names (zero plaintext values and zero disk paths). Always pass allowedHosts so the owner confirms the destination on the card.",
+    inputSchema: {
+      type: "object",
+      required: ["prompt", "fields"],
+      properties: {
+        title: { type: "string", description: "Short card title (1-80 chars)" },
+        prompt: { type: "string", description: "Why this secret is needed (1-500 chars)" },
+        url: { type: "string", description: "Optional http(s) sign-in or token creation URL" },
+        allowedHosts: {
+          type: "array",
+          items: { type: "string" },
+          description: "Hostnames or origins where this secret may be used (shown on card)",
+        },
+        retention: { type: "string", enum: ["ephemeral", "task", "vault"] },
+        fields: {
+          type: "array",
+          minItems: 1,
+          maxItems: 8,
+          items: {
+            type: "object",
+            required: ["id", "label"],
+            properties: {
+              id: { type: "string" },
+              label: { type: "string" },
+              kind: { type: "string", enum: ["secret", "text"] },
+              placeholder: { type: "string" },
+              optional: { type: "boolean" },
+              autocomplete: { type: "string", enum: ["off", "username", "password", "one-time-code"] },
+            },
+          },
+        },
+        waitSeconds: { type: "number" },
+        ttlSeconds: { type: "number" },
+      },
+    },
+  },
+  {
+    name: "owner_secret_http_request",
+    description:
+      "Execute an HTTPS request inside the bridge daemon, substituting {{secret:<id>.<field>}} in headers or body strictly for hosts in the secret's allowedHosts. Response body is scrubbed.",
+    inputSchema: {
+      type: "object",
+      required: ["url"],
+      properties: {
+        url: { type: "string" },
+        method: { type: "string", enum: ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"] },
+        headers: { type: "object", additionalProperties: { type: "string" } },
+        body: { type: "string" },
+        timeoutMs: { type: "number" },
+      },
+    },
+  },
+  {
+    name: "owner_secret_available",
+    description: "Check whether a secret:// ref is active and authorized for an optional host, without returning values.",
+    inputSchema: {
+      type: "object",
+      required: ["ref"],
+      properties: {
+        ref: { type: "string" },
+        host: { type: "string" },
+      },
+    },
+  },
+  {
     name: "owner_wait",
     description: "Wait for an existing pending card by cardId (idempotent).",
     inputSchema: {
@@ -366,6 +433,12 @@ export async function startMcpStdioServer(client: DaemonClient): Promise<void> {
         result = await client.call<CardResult>("ask", { ...args, waitSeconds }, { timeoutMs });
       } else if (name === "owner_request_approval") {
         result = await client.call<CardResult>("approve", { ...args, waitSeconds }, { timeoutMs });
+      } else if (name === "owner_request_secret") {
+        result = await client.call("secret_request", { ...args, waitSeconds }, { timeoutMs });
+      } else if (name === "owner_secret_http_request") {
+        result = await client.call("secret_http_request", args, { timeoutMs: 65_000 });
+      } else if (name === "owner_secret_available") {
+        result = await client.call("secret_check_available", args, { timeoutMs: 10_000 });
       } else if (name === "owner_wait") {
         result = await client.call<CardResult>("wait", { ...args, waitSeconds }, { timeoutMs });
       } else if (name === "owner_cancel") {

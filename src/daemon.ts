@@ -39,10 +39,17 @@ import {
   type PresenceEvent,
   validateBotAvatarXdcFile,
 } from "./presence.ts";
+import { BridgeSecretBroker } from "./secret.ts";
 import type {
   ApprovalsClearResult,
   ApprovalsListResult,
   ApprovalsRevokeParams,
+  SecretCheckParams,
+  SecretCheckResult,
+  SecretHttpRequestParams,
+  SecretHttpRequestResult,
+  SecretRequestParams,
+  SecretRequestResult,
   ApprovalsRevokeResult,
   ApproveParams,
   AskParams,
@@ -102,6 +109,7 @@ export class WebxdcNativeDaemon {
   readonly #paths: DaemonPaths;
   readonly #store: CardStore;
   readonly #approvals: AlwaysAllowStore;
+  readonly #secrets = new BridgeSecretBroker();
   readonly #transport: BridgeTransport;
   readonly #events = new EventEmitter();
   readonly #sockets = new Set<Socket>();
@@ -264,12 +272,33 @@ export class WebxdcNativeDaemon {
       }
     }
     await this.#transport.close();
+    this.#secrets.stop();
     this.#store.close();
   }
 
   async processUpdatesForMsg(msgId: number): Promise<void> {
     const owner = this.#store.getOwner();
     if (owner) {
+      const pendingSecret = this.#secrets.getPendingByMsgId(msgId);
+      if (pendingSecret && pendingSecret.chatId === owner.chatId) {
+        const lastSerial = this.#cardLastSerial.get(msgId) ?? 0;
+        const updates = await this.#transport.fetchWebxdcUpdates(msgId, lastSerial);
+        for (const u of updates) {
+          if (u.serial > (this.#cardLastSerial.get(msgId) ?? 0)) {
+            this.#cardLastSerial.set(msgId, u.serial);
+          }
+          const res = this.#secrets.handleClientAction(owner.chatId, msgId, u.payload, this.#now());
+          if (res.status === "ignored") continue;
+          if (res.status === "retry") {
+            await this.#transport.sendSecretUpdate?.(owner.chatId, msgId, res.retrySnapshot, false);
+            continue;
+          }
+          await this.#transport.sendSecretUpdate?.(owner.chatId, msgId, res.terminalSnapshot, false);
+          this.#events.emit(`secret:${res.cardId}`, res);
+          break;
+        }
+        return;
+      }
       const cfg = this.#store.getBotConfigState(owner);
       if (cfg && cfg.msgId === msgId) {
         await this.#processBotConfigUpdates(msgId);
@@ -531,6 +560,21 @@ export class WebxdcNativeDaemon {
 
       case "hook_approve": {
         return this.#handleHookApprove(params as unknown as HookApproveParams);
+      }
+
+      case "secret_request": {
+        return this.#handleSecretRequest(params as unknown as SecretRequestParams);
+      }
+
+      case "secret_http_request": {
+        return this.#handleSecretHttpRequest(params as unknown as SecretHttpRequestParams);
+      }
+
+      case "secret_check_available": {
+        const p = params as unknown as SecretCheckParams;
+        if (typeof p.ref !== "string" || !p.ref.trim()) throw new Error("ref is required");
+        const res: SecretCheckResult = this.#secrets.checkAvailable(p.ref.trim(), p.host, this.#now());
+        return res;
       }
 
       case "wait": {
@@ -1833,6 +1877,158 @@ export class WebxdcNativeDaemon {
     }
 
     return { presenceMsgId, avatarMsgId, configMsgId };
+  }
+
+  async #handleSecretRequest(params: SecretRequestParams): Promise<SecretRequestResult> {
+    const owner = this.#requireOwner();
+    if (!this.#transport.sendSecretCard) {
+      throw new Error("Transport does not support secret cards");
+    }
+    const ttlSeconds = Math.min(Math.max(params.ttlSeconds ?? 1200, 60), 86_400);
+    const waitSeconds = Math.min(Math.max(params.waitSeconds ?? 50, 0), 300);
+    const nowMs = this.#now();
+    const expiresAtMs = nowMs + ttlSeconds * 1000;
+    const cardId = `secret-${randomUUID()}`;
+    const allowedHosts = params.allowedHosts ?? [];
+
+    const created = this.#secrets.createCardRequest({
+      title: params.title,
+      prompt: params.prompt,
+      url: params.url,
+      allowedHosts: allowedHosts.length > 0 ? allowedHosts : undefined,
+      retention: params.retention ?? "ephemeral",
+      fields: params.fields,
+      expiresAt: Math.floor(expiresAtMs / 1000),
+    });
+    if (!created.ok) throw new Error(created.error);
+
+    const msgId = await this.#transport.sendSecretCard(owner.chatId, cardId, created.snapshot);
+    this.#secrets.registerPendingCard({
+      cardId,
+      chatId: owner.chatId,
+      msgId,
+      snapshot: created.snapshot,
+      privateKey: created.privateKey,
+      allowedHosts: created.snapshot.allowedHosts ?? [],
+      ttlMs: ttlSeconds * 1000,
+      expiresAtMs,
+    });
+
+    if (waitSeconds <= 0) {
+      return {
+        cardId,
+        status: "pending",
+        allowedHosts: created.snapshot.allowedHosts ?? [],
+        expiresAt: new Date(expiresAtMs).toISOString(),
+      };
+    }
+
+    const outcome = await new Promise<
+      | { status: "received"; ref: string; fieldIds: string[]; allowedHosts: string[]; expiresAt: number }
+      | { status: "cancelled" | "expired" }
+      | null
+    >((resolvePromise) => {
+      const eventName = `secret:${cardId}`;
+      const onDone = (res: {
+        status: "received" | "cancelled" | "expired";
+        ref?: string;
+        fieldIds?: string[];
+        allowedHosts?: string[];
+        expiresAt?: number;
+      }) => {
+        clearTimeout(timer);
+        if (res.status === "received") {
+          resolvePromise({
+            status: "received",
+            ref: res.ref!,
+            fieldIds: res.fieldIds ?? [],
+            allowedHosts: res.allowedHosts ?? [],
+            expiresAt: res.expiresAt ?? expiresAtMs,
+          });
+        } else {
+          resolvePromise({ status: res.status });
+        }
+      };
+      const timer = setTimeout(() => {
+        this.#events.off(eventName, onDone);
+        resolvePromise(null);
+      }, waitSeconds * 1000);
+      this.#events.once(eventName, onDone);
+    });
+
+    if (!outcome) {
+      return {
+        cardId,
+        status: "pending",
+        allowedHosts: created.snapshot.allowedHosts ?? [],
+        expiresAt: new Date(expiresAtMs).toISOString(),
+      };
+    }
+    if (outcome.status === "received") {
+      return {
+        cardId,
+        status: "received",
+        ref: outcome.ref,
+        fields: outcome.fieldIds,
+        allowedHosts: outcome.allowedHosts,
+        expiresAt: new Date(outcome.expiresAt).toISOString(),
+      };
+    }
+    return {
+      cardId,
+      status: outcome.status,
+      expiresAt: new Date(expiresAtMs).toISOString(),
+    };
+  }
+
+  async #handleSecretHttpRequest(params: SecretHttpRequestParams): Promise<SecretHttpRequestResult> {
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(params.url);
+    } catch {
+      throw new Error("Invalid URL");
+    }
+    const hasSecret =
+      params.url.includes("{{secret:") ||
+      (params.body?.includes("{{secret:") ?? false) ||
+      Object.values(params.headers ?? {}).some((v) => v.includes("{{secret:"));
+    if (hasSecret && parsedUrl.protocol !== "https:") {
+      throw new Error("Secret injection in secret_http_request requires https://");
+    }
+    if (params.url.includes("{{secret:")) {
+      throw new Error("Do not put secrets in the URL; use headers or request body");
+    }
+
+    const headers: Record<string, string> = {};
+    for (const [k, v] of Object.entries(params.headers ?? {})) {
+      headers[k] = this.#secrets.interpolateForHttp(v, parsedUrl.toString(), this.#now());
+    }
+    const body =
+      params.body !== undefined
+        ? this.#secrets.interpolateForHttp(params.body, parsedUrl.toString(), this.#now())
+        : undefined;
+
+    const timeoutMs = Math.min(Math.max(params.timeoutMs ?? 15_000, 1_000), 60_000);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(parsedUrl.toString(), {
+        method: params.method ?? "GET",
+        headers,
+        ...(body !== undefined ? { body } : {}),
+        redirect: hasSecret ? "manual" : "follow",
+        signal: controller.signal,
+      });
+      const rawText = await res.text();
+      return {
+        status: res.status,
+        statusText: res.statusText,
+        contentType: res.headers.get("content-type"),
+        body: this.#secrets.scrubText(rawText).slice(0, 16_000),
+      };
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async #handleIncomingText(chatId: number, text: string): Promise<void> {

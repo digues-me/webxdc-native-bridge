@@ -2,7 +2,7 @@ import type { AssistantTaskSnapshot } from "chat-primitives/primitives";
 import {
   buildAssistantTaskEnvelope as buildBaseEnvelope,
   type AssistantTaskEnvelope as BaseEnvelope,
-} from "chat-primitives/webxdc";
+} from "webxdc-native";
 
 export {
   MAX_TASK_PHRASES,
@@ -35,7 +35,7 @@ export {
   type AssistantTaskTickInput,
 } from "chat-primitives/primitives";
 
-export { getAssistantTaskXdcBuffer } from "chat-primitives/webxdc";
+export { getAssistantTaskXdcBuffer } from "webxdc-native";
 
 export type AssistantTaskEnvelope = BaseEnvelope & { document: string };
 

@@ -31,4 +31,4 @@ export {
   fitBotConfigSnapshot,
   getBotConfigXdcBuffer,
   type BotConfigEnvelope,
-} from "chat-primitives/webxdc";
+} from "webxdc-native";

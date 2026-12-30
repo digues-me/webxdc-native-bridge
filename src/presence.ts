@@ -23,4 +23,4 @@ export {
   getPresenceXdcBuffer,
   validateBotAvatarXdcFile,
   type ValidatedBotAvatarPack,
-} from "chat-primitives/webxdc";
+} from "webxdc-native";

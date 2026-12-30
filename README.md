@@ -20,7 +20,7 @@
 
 ## About
 
-A local single-owner bridge that lets your agents send updates, ask a single question or 2-4 questions in one card, request tool approvals (with optional revocable `Always allow` rules), emit live ephemeral `presence` v1 states over `webxdc_realtime`, publish animated `bot-avatar` v1 packs, stream `assistant-task` v1 background progress cards, and manage live silent `bot-config` v1 settings/documents/routines/permissions/commands using [chat-primitives](https://github.com/digues-me/chat-primitives) (`webxdc-native` transport binding). All five v1 primitives render natively in Digues, with automatic WebXDC `index.html` fallback in Parla and Delta Chat
+A local single-owner bridge that lets your agents send updates, ask a single question or 2-4 questions in one card, request tool approvals (with optional revocable `Always allow` rules), emit live ephemeral `presence` v1 states over `webxdc_realtime`, publish animated `bot-avatar` v1 packs, stream `assistant-task` v1 background progress cards, and manage live silent `bot-config` v1 settings/documents/routines/permissions/commands using [chat-primitives](https://github.com/digues-me/chat-primitives) over the [webxdc-native](https://github.com/digues-me/webxdc-native) transport binding. All five v1 primitives render natively in Digues, with automatic WebXDC `index.html` fallback in Parla and Delta Chat
 
 No AI provider keys and no framework lock-in. One local daemon owns the Delta Chat account and card state over a private `0600` Unix socket. Looking for a complete self-hosted personal agent instead? See [minai](https://github.com/digues-me/minai)
 
@@ -195,7 +195,7 @@ The daemon starts on demand over a `0600` Unix socket, so multiple agent session
 
 Made by Marc Güell Segarra in Valls with ❤️ and the help of AI ([ondori.dev](https://ondori.dev/))
 
-Implements [chat-primitives](https://github.com/digues-me/chat-primitives) (`webxdc-native` binding). The messaging layer is [chatmail core](https://github.com/chatmail/core) via `@deltachat/stdio-rpc-server`, by the chatmail and [Delta Chat](https://delta.chat) contributors
+Implements [chat-primitives](https://github.com/digues-me/chat-primitives) over [webxdc-native](https://github.com/digues-me/webxdc-native). The messaging layer is [chatmail core](https://github.com/chatmail/core) via `@deltachat/stdio-rpc-server`, by the chatmail and [Delta Chat](https://delta.chat) contributors
 
 webxdc-native-bridge is independent and not affiliated with Delta Chat
 

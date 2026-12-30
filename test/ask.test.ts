@@ -15,7 +15,7 @@ import {
 } from "../src/ask.ts";
 
 const CHAT_PRIMITIVES_ROOT = dirname(fileURLToPath(import.meta.resolve("chat-primitives/package.json")));
-const FIXTURES_DIR = join(CHAT_PRIMITIVES_ROOT, "fixtures", "primitives", "ask", "v1");
+const FIXTURES_DIR = join(CHAT_PRIMITIVES_ROOT, "fixtures", "ask", "v1");
 
 describe("ask v1 conformance fixtures", () => {
   const files = readdirSync(FIXTURES_DIR).filter((f) => f.endsWith(".json")).sort();

@@ -35,7 +35,7 @@ export {
   buildStatusUpdateEnvelope,
   getAskXdcBuffer,
   type StatusUpdateEnvelope,
-} from "chat-primitives/webxdc";
+} from "webxdc-native";
 
 /**
  * Formats structured tool arguments into concise, human-readable lines for

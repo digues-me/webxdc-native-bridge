@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { AlwaysAllowStore, alwaysAllowPermissionId } from "../src/approvals.ts";
@@ -120,8 +120,9 @@ class FullFakeBridge implements BridgeTransport {
 }
 
 describe("bot-config v1 conformance fixtures and helpers", () => {
-  it("passes all vendored webxdc-native bot-config v1 fixtures", () => {
-    const fixturesDir = fileURLToPath(new URL("../vendor/bot-config/v1/fixtures", import.meta.url));
+  it("passes all official chat-primitives bot-config v1 fixtures", () => {
+    const pkgRoot = dirname(fileURLToPath(import.meta.resolve("chat-primitives/package.json")));
+    const fixturesDir = join(pkgRoot, "fixtures", "primitives", "bot-config", "v1");
     const files = readdirSync(fixturesDir)
       .filter((f) => f.endsWith(".json"))
       .sort();

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { AskSnapshot } from "../src/ask.ts";
@@ -122,14 +122,9 @@ class TaskFakeBridge implements BridgeTransport {
 }
 
 describe("assistant-task v1 conformance fixtures and helpers", () => {
-  it("passes all vendored webxdc-native assistant-task v1 fixtures and matches vendored reduce.js", async () => {
-    const fixturesDir = fileURLToPath(
-      new URL("../vendor/assistant-task/v1/fixtures", import.meta.url),
-    );
-    const vendorReduce = (await import("../vendor/assistant-task/reduce.js")) as {
-      reduceAssistantTaskUpdates: (updates: unknown[]) => unknown;
-      applyAssistantTaskTick: (state: unknown, tick: unknown) => unknown;
-    };
+  it("passes all official chat-primitives assistant-task v1 fixtures", () => {
+    const pkgRoot = dirname(fileURLToPath(import.meta.resolve("chat-primitives/package.json")));
+    const fixturesDir = join(pkgRoot, "fixtures", "primitives", "assistant-task", "v1");
     const files = readdirSync(fixturesDir)
       .filter((f) => f.endsWith(".json"))
       .sort();
@@ -143,13 +138,10 @@ describe("assistant-task v1 conformance fixtures and helpers", () => {
         expected: { snapshot: unknown; stopRequested: boolean };
       };
       let tsState = reduceAssistantTaskUpdates(fixture.updates);
-      let jsState = vendorReduce.reduceAssistantTaskUpdates(fixture.updates);
       for (const tick of fixture.ticks ?? []) {
         tsState = applyAssistantTaskTick(tsState, tick);
-        jsState = vendorReduce.applyAssistantTaskTick(jsState, tick);
       }
       assert.deepEqual(tsState, fixture.expected, `TS reducer failed: ${file} (${fixture.name})`);
-      assert.deepEqual(jsState, fixture.expected, `Vendor reducer failed: ${file} (${fixture.name})`);
     }
   });
 

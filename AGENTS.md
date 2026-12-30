@@ -1,8 +1,8 @@
 # Agent Guidelines for webxdc-native-bridge
 
-## Ecosystem parity with `webxdc-native`, `minai`, and `digues`
-- This bridge must stay aligned with all stable `webxdc-native` v1 types (`ask`, `presence`, `bot-avatar`, `bot-config`) and with how `/Volumes/development/projects/digues` renders them natively and `/Volumes/development/projects/minai` publishes them.
-- Keep `vendor/` fallbacks and conformance fixtures synced with `/Volumes/development/projects/webxdc-native` and record the upstream commit in each `vendor/<type>/UPSTREAM.md`.
+## Ecosystem parity with `chat-primitives`, `minai`, and `digues`
+- This bridge consumes the shared `chat-primitives` SDK (`chat-primitives/primitives` and `chat-primitives/webxdc`, pinned by git tag) for all stable v1 primitives (`ask`, `presence`, `bot-avatar`, `bot-config`, `assistant-task`), canonical `.xdc` packs, and conformance fixtures. Do not re-introduce a `vendor/` tree.
+- Keep bridge-only CLI, MCP, hooks, `AlwaysAllowStore`, and `SKILL.md` aligned with how `/Volumes/development/projects/digues` renders cards natively and `/Volumes/development/projects/minai` publishes them.
 
 ## Security invariants
 - **Owner-only `Always allow` grants:** Never accept caller-supplied `approvalKey`, `approvalLabel`, or `allowAlwaysLabel` over MCP (`owner_request_approval`) or CLI (`approve`). Permanent grants may only be derived inside the daemon from raw tool payloads via `hook_approve` (`deriveHookApprovalScope`) and granted when the owner explicitly taps `approve_always` on a card.

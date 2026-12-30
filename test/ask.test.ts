@@ -9,18 +9,13 @@ import {
   buildStatusUpdateEnvelope,
   escapeControlAndBidi,
   formatOriginTitle,
+  getAskXdcBuffer,
   reduceAskUpdates,
   sliceCodePoints,
 } from "../src/ask.ts";
 
-const FIXTURES_DIR = join(
-  dirname(fileURLToPath(import.meta.url)),
-  "..",
-  "vendor",
-  "ask",
-  "v1",
-  "fixtures",
-);
+const CHAT_PRIMITIVES_ROOT = dirname(fileURLToPath(import.meta.resolve("chat-primitives/package.json")));
+const FIXTURES_DIR = join(CHAT_PRIMITIVES_ROOT, "fixtures", "primitives", "ask", "v1");
 
 describe("ask v1 conformance fixtures", () => {
   const files = readdirSync(FIXTURES_DIR).filter((f) => f.endsWith(".json")).sort();
@@ -30,14 +25,9 @@ describe("ask v1 conformance fixtures", () => {
   });
 
   it("ships a valid webxdc-native v1 manifest using the `type` field", () => {
-    const manifestPath = join(dirname(FIXTURES_DIR), "native.json");
-    const raw = readFileSync(manifestPath, "utf8");
-    assert.ok(Buffer.byteLength(raw, "utf8") <= 1024);
-    const manifest = JSON.parse(raw) as Record<string, unknown>;
-    assert.equal(manifest.schema, 1);
-    assert.equal(manifest.type, "ask");
-    assert.equal(manifest.version, 1);
-    assert.equal("profile" in manifest, false);
+    const xdcText = getAskXdcBuffer().toString("utf8");
+    const match = xdcText.match(/\{\s*"schema":\s*1,\s*"type":\s*"ask",\s*"version":\s*1\s*\}/);
+    assert.ok(match, "Expected native.json inside ask-v1.ask.xdc");
   });
 
   for (const file of files) {

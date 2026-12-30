@@ -4,7 +4,7 @@ export {
   sanitizeSingleLine,
   type PresenceEvent,
   type PresenceKind,
-} from "chat-primitives/primitives";
+} from "agent-chat-controls";
 
 export {
   FRAME_TYPE_CONTROL,

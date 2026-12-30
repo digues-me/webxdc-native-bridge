@@ -120,8 +120,8 @@ class FullFakeBridge implements BridgeTransport {
 }
 
 describe("bot-config v1 conformance fixtures and helpers", () => {
-  it("passes all official chat-primitives bot-config v1 fixtures", () => {
-    const pkgRoot = dirname(fileURLToPath(import.meta.resolve("chat-primitives/package.json")));
+  it("passes all official agent-chat-controls bot-config v1 fixtures", () => {
+    const pkgRoot = dirname(fileURLToPath(import.meta.resolve("agent-chat-controls/package.json")));
     const fixturesDir = join(pkgRoot, "fixtures", "bot-config", "v1");
     const files = readdirSync(fixturesDir)
       .filter((f) => f.endsWith(".json"))

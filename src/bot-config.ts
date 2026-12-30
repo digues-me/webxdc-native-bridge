@@ -23,7 +23,7 @@ export {
   type BotConfigSetting,
   type BotConfigSnapshot,
   type BotConfigSnapshotInput,
-} from "chat-primitives/primitives";
+} from "agent-chat-controls";
 
 export {
   MAX_UPDATE_BYTES as MAX_BOT_CONFIG_UPDATE_BYTES,

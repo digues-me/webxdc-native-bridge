@@ -1,7 +1,7 @@
 # Agent Guidelines for webxdc-native-bridge
 
-## Ecosystem parity with `chat-primitives`, `webxdc-native`, `minai`, and `digues`
-- This bridge consumes `chat-primitives` (transport-agnostic primitives) and `webxdc-native` (WebXDC transport binding + canonical `.xdc` packs), both pinned by git tag. Do not re-introduce a `vendor/` tree.
+## Ecosystem parity with `agent-chat-controls`, `webxdc-native`, `minai`, and `digues`
+- This bridge consumes `agent-chat-controls` (transport-agnostic primitives) and `webxdc-native` (WebXDC transport binding + canonical `.xdc` packs), both pinned by git tag. Do not re-introduce a `vendor/` tree.
 - Keep bridge-only CLI, MCP, hooks, `AlwaysAllowStore`, and `SKILL.md` aligned with how `/Volumes/development/projects/digues` renders cards natively and `/Volumes/development/projects/minai` publishes them.
 
 ## Security invariants

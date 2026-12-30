@@ -26,8 +26,8 @@ The bridge never calls a model itself, so it needs no API keys and works with an
 ## How the repos fit
 
 ```text
-chat-primitives       what an interactive card contains and how its state changes, for any chat app
-webxdc-native         how those cards travel over Delta Chat, as webxdc (.xdc) messages
+agent-chat-controls   how an agent asks, reports and hands control to a human, for any chat app
+webxdc-native         how those controls travel over Delta Chat, as webxdc (.xdc) messages
 webxdc-native-bridge  a CLI and MCP server so an agent you already use can send them
 minai                 a complete personal agent built on them
 ```
@@ -210,7 +210,7 @@ The daemon starts on demand over a `0600` Unix socket, so multiple agent session
 
 Made by Marc Güell Segarra in Valls with ❤️ and the help of AI ([ondori.dev](https://ondori.dev/))
 
-Implements [chat-primitives](https://github.com/digues-me/chat-primitives) over [webxdc-native](https://github.com/digues-me/webxdc-native). The messaging layer is [chatmail core](https://github.com/chatmail/core) via `@deltachat/stdio-rpc-server`, by the chatmail and [Delta Chat](https://delta.chat) contributors
+Implements [agent-chat-controls](https://github.com/digues-me/agent-chat-controls) over [webxdc-native](https://github.com/digues-me/webxdc-native). The messaging layer is [chatmail core](https://github.com/chatmail/core) via `@deltachat/stdio-rpc-server`, by the chatmail and [Delta Chat](https://delta.chat) contributors
 
 webxdc-native-bridge is independent and not affiliated with Delta Chat
 

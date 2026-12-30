@@ -1,4 +1,4 @@
-import type { AssistantTaskSnapshot } from "chat-primitives/primitives";
+import type { AssistantTaskSnapshot } from "agent-chat-controls";
 import {
   buildAssistantTaskEnvelope as buildBaseEnvelope,
   type AssistantTaskEnvelope as BaseEnvelope,
@@ -33,7 +33,7 @@ export {
   type AssistantTaskTerminalState,
   type AssistantTaskTick,
   type AssistantTaskTickInput,
-} from "chat-primitives/primitives";
+} from "agent-chat-controls";
 
 export { getAssistantTaskXdcBuffer } from "webxdc-native";
 

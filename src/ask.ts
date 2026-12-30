@@ -25,7 +25,7 @@ export {
   type BatchQuestionItemInput,
   type QuestionCardInput,
   type TerminalOutcome,
-} from "chat-primitives/primitives";
+} from "agent-chat-controls";
 
 export {
   MAX_UPDATE_BYTES,

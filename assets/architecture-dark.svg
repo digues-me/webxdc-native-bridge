@@ -14,7 +14,7 @@ text{font-family:-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, Helvet
 <text x="410.0" y="79.0" class="s" fill="#8b949e">Local daemon</text>
 <rect x="608" y="32.0" width="196" height="64" rx="10" fill="#161b22" stroke="#30363d" stroke-width="1"/>
 <text x="706.0" y="60.0" class="t" fill="#e6edf3">Your device</text>
-<text x="706.0" y="79.0" class="s" fill="#8b949e">Digues · Parla · Delta Chat</text>
+<text x="706.0" y="79.0" class="s" fill="#8b949e">Digues · Delta Chat</text>
 <path d="M216 64.0 H302.0" fill="none" stroke="#6e7681" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 <polygon points="308,64 301,60 301,68" fill="#6e7681"/>
 <text x="262.0" y="55.0" class="l" fill="#8b949e" text-anchor="middle">Unix socket</text>

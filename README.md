@@ -2,7 +2,7 @@
 
 <p align="center">
   <strong>Connect existing AI agents to encrypted Delta Chat</strong><br>
-  Answer questions and approve tool calls from <a href="https://github.com/digues-me/digues-ios">Digues</a>, <a href="https://github.com/trufae/parla">Parla</a> or any <a href="https://delta.chat">Delta Chat</a> client
+  Answer questions and approve tool calls from <a href="https://digues.me">Digues</a> or any <a href="https://delta.chat">Delta Chat</a> client
 </p>
 
 <p align="center">
@@ -19,7 +19,7 @@
 
 A small local service that lets the agent you already use (Claude Code, Codex, Hermes, OpenClaw) reach you on your phone over encrypted Delta Chat. It can ask you questions, ask before running a tool, show live status and task progress, and let you edit its settings from the chat
 
-Each card is a webxdc mini-app message whose state updates in place. Digues shows these as native cards, and Parla and Delta Chat show the same cards as webxdc apps
+Each card is a webxdc mini-app message whose state updates in place. Digues (iOS and macOS; Android in early alpha) shows these as native cards, and any other Delta Chat client runs the same cards as webxdc apps
 
 The bridge never calls a model itself, so it needs no API keys and works with any agent that can run a command or an MCP server. It only talks to the one person who pairs with it, and one local daemon owns the Delta Chat account over a private `0600` Unix socket
 
@@ -48,7 +48,7 @@ Do not enable MCP or approval hooks unless I ask.
 
 ## Quick start
 
-Needs Node.js 22.18+ on macOS or Linux, and Digues, Parla or Delta Chat on your device
+Needs Node.js 22.18+ on macOS or Linux, and Digues or any Delta Chat client on your device
 
 ```sh
 git clone https://github.com/digues-me/webxdc-native-bridge.git ~/.local/share/webxdc-native-bridge
@@ -66,7 +66,7 @@ webxdc-native-bridge ask --wait 60 --json '{
 }'
 ```
 
-- `setup` creates a dedicated account on `nine.testrun.org` by default (`--account-uri` / `DC_ACCOUNT_URI` to override) and prints two invite links (one for Digues, one for Parla and Delta Chat)
+- `setup` creates a dedicated account on `nine.testrun.org` by default (`--account-uri` / `DC_ACCOUNT_URI` to override) and prints two invite links (one for Digues, one for any Delta Chat client)
 - Pass `--wait 60` from agent shell tools so they stay under their timeout; if a call returns `pending`, resume with `webxdc-native-bridge wait --card <cardId> --wait 60`
 
 ## Commands
@@ -185,7 +185,7 @@ After saving, open `/hooks` in Codex and mark the hook trusted (untrusted hooks 
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/architecture-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="assets/architecture-light.svg">
-    <img src="assets/architecture-light.svg" width="820" alt="Your agent connects via Unix socket to webxdc-native-bridge local daemon, which talks 1:1 encrypted to Digues, Parla, or Delta Chat">
+    <img src="assets/architecture-light.svg" width="820" alt="Your agent connects via Unix socket to webxdc-native-bridge local daemon, which talks 1:1 encrypted to Digues or any Delta Chat client">
   </picture>
 </p>
 

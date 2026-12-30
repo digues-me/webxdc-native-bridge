@@ -28,7 +28,7 @@
     "@deltachat/jsonrpc-client": "2.73.0",
     "@deltachat/stdio-rpc-server": "2.73.0",
     "@modelcontextprotocol/sdk": "1.32.3",
-    "chat-primitives": "file:../webxdc-native"
+    "chat-primitives": "github:digues-me/chat-primitives#v0.2.0"
   },
   "devDependencies": {
     "@types/node": "22.15.3",

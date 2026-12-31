@@ -50,6 +50,7 @@ export interface BridgeTransport {
     syncWaitMs: number,
     onRealtimeAdvertisement?: (msgId: number) => void,
     onIncomingText?: (chatId: number, text: string) => Promise<void>,
+    onRealtimeData?: (msgId: number, data: Uint8Array) => void,
   ): Promise<void>;
   close(): Promise<void>;
 }
@@ -161,6 +162,7 @@ export class DeltaChatBridge implements BridgeTransport {
     syncWaitMs: number,
     onRealtimeAdvertisement?: (msgId: number) => void,
     onIncomingText?: (chatId: number, text: string) => Promise<void>,
+    onRealtimeData?: (msgId: number, data: Uint8Array) => void,
   ): Promise<void> {
     const events = this.#dc.getContextEvents(this.#accountId);
     events.on("WebxdcStatusUpdate", (ev) => {
@@ -169,6 +171,11 @@ export class DeltaChatBridge implements BridgeTransport {
     if (onRealtimeAdvertisement) {
       events.on("WebxdcRealtimeAdvertisementReceived", (ev) => {
         onRealtimeAdvertisement(ev.msgId);
+      });
+    }
+    if (onRealtimeData) {
+      events.on("WebxdcRealtimeData", (ev) => {
+        onRealtimeData(ev.msgId, new Uint8Array(ev.data));
       });
     }
     if (onIncomingText) {

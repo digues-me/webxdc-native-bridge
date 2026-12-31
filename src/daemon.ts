@@ -3,6 +3,12 @@ import { EventEmitter } from "node:events";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { dirname, extname, join, resolve } from "node:path";
+import {
+  CAPABILITIES_DEFAULT_TTL_MS,
+  mergeActiveDeviceCapabilities,
+  type DeviceCapabilityEntry,
+} from "agent-chat-controls";
+import { decodeCapabilitiesFrame } from "webxdc-native";
 import { AlwaysAllowStore, isAlwaysAllowPermissionId } from "./approvals.ts";
 import {
   buildOpenApprovalSnapshot,
@@ -118,6 +124,8 @@ export class WebxdcNativeDaemon {
   readonly #sweepIntervalMs: number;
   readonly #cardLastSerial = new Map<number, number>();
   readonly #lastTaskTickFrame = new Map<number, Uint8Array>();
+  readonly #peerCapabilities = new Map<string, DeviceCapabilityEntry>();
+  readonly #lastCapsSeqBySid = new Map<string, number>();
   #botConfigQueue: Promise<unknown> = Promise.resolve();
   #taskQueue: Promise<unknown> = Promise.resolve();
   #server: Server | null = null;
@@ -169,6 +177,9 @@ export class WebxdcNativeDaemon {
         } catch {
           // Never crash the daemon on incoming chat commands.
         }
+      },
+      (msgId, data) => {
+        this.handleRealtimeData(msgId, data);
       },
     );
 
@@ -528,6 +539,7 @@ export class WebxdcNativeDaemon {
           configMsgId: cfg && cfg.snapshot.state === "open" ? cfg.msgId : null,
           pendingConfigActions: this.#store.countPendingConfigActions(),
           alwaysAllowCount: this.#approvals.list().length,
+          peerCapabilities: this.getPeerCapabilities(),
           socketPath: this.#paths.socketPath,
         };
         return res;
@@ -907,6 +919,38 @@ export class WebxdcNativeDaemon {
       timer.unref();
       this.#presenceBurstTimers.push(timer);
     }
+  }
+
+  handleRealtimeData(msgId: number, data: Uint8Array): void {
+    const owner = this.#store.getOwner();
+    if (!owner) return;
+    const anchorMsgId = this.#store.getRealtimeAnchorMsgId(owner);
+    if (anchorMsgId === null || msgId !== anchorMsgId) return;
+
+    const decoded = decodeCapabilitiesFrame(data);
+    if (!decoded) return;
+    const prev = this.#lastCapsSeqBySid.get(decoded.sidHex);
+    if (prev !== undefined && decoded.n <= prev) return;
+
+    const nowMs = this.#now();
+    const ttlMs = decoded.event.ttlMs ?? CAPABILITIES_DEFAULT_TTL_MS;
+    this.#lastCapsSeqBySid.set(decoded.sidHex, decoded.n);
+    this.#peerCapabilities.set(decoded.sidHex, {
+      deviceId: decoded.sidHex,
+      controls: decoded.event.controls,
+      receivedAtMs: nowMs,
+      expiresAtMs: nowMs + ttlMs,
+    });
+  }
+
+  getPeerCapabilities(): Record<string, number[]> {
+    const nowMs = this.#now();
+    for (const [sid, entry] of this.#peerCapabilities) {
+      if (entry.expiresAtMs <= nowMs) {
+        this.#peerCapabilities.delete(sid);
+      }
+    }
+    return mergeActiveDeviceCapabilities(this.#peerCapabilities.values(), nowMs);
   }
 
   #handleRealtimeAdvertisement(msgId: number): void {

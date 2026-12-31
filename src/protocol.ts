@@ -271,6 +271,7 @@ export interface StatusResult {
   configMsgId?: number | null;
   pendingConfigActions?: number;
   alwaysAllowCount?: number;
+  peerCapabilities?: Record<string, number[]>;
   socketPath: string;
 }
 
